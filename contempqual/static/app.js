@@ -1,0 +1,559 @@
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (value) =>
+  String(value ?? "").replace(
+    /[&<>"']/g,
+    (c) =>
+      ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[
+        c
+      ],
+  );
+const labels = {
+  desk: "Research desk",
+  team: "Agent team",
+  sources: "Source library",
+  framework: "Framework",
+  journal: "Research journal",
+};
+const state = {
+  workspace: null,
+  study: null,
+  view: "desk",
+  figure: "",
+  draft: "",
+  loading: false,
+};
+const button = (label, act, symbol, cls = "button", data = "") =>
+  `<button type="button" class="${cls}" data-act="${act}" ${data}>${symbol ? icon(symbol) : ""}${esc(label)}</button>`;
+const agent = (id) => state.workspace.agents.find((a) => a.id === id);
+const latest = () => state.study.runs.at(-1);
+const stamp = (at) =>
+  new Date(at).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+const badge = (id) => `<span class="avatar">${icon(id)}</span>`;
+const apiRoot = () => "/api/studies/" + state.study.id;
+async function request(path, data) {
+  const r = await fetch(
+    path,
+    data === undefined
+      ? {}
+      : {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(data),
+        },
+  );
+  const result = await r.json();
+  if (!r.ok) throw Error(result.error || `Request failed (${r.status})`);
+  return result;
+}
+let toastTimer;
+function toast(text) {
+  $("toast").textContent = text;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => ($("toast").textContent = ""), 5500);
+}
+function dialog(title, html) {
+  $("dialog-body").innerHTML =
+    `<div class="dialog-head"><h2>${esc(title)}</h2>${button("", "close", "close", "iconbtn", 'aria-label="Close dialog"')}</div>${html}`;
+  if (!$("modal").open) $("modal").showModal();
+}
+function form(title, fields, submit, id, attrs = "") {
+  dialog(
+    title,
+    `<form data-form="${id}" ${attrs}>${fields}<p class="form-error" role="alert"></p><div class="form-end">${button("Cancel", "close", null, "smallbtn")}<button class="button primary" type="submit">${esc(submit)}</button></div></form>`,
+  );
+}
+const input = (label, name, max, value = "") =>
+  `<label class="formfield">${label}<input name="${name}" required maxlength="${max}" value="${esc(value)}"></label>`;
+const area = (label, name, max, value = "", required = true) =>
+  `<label class="formfield">${label}<textarea name="${name}" maxlength="${max}" ${required ? "required" : ""}>${esc(value)}</textarea></label>`;
+const select = (label, name, options) =>
+  `<label class="formfield">${label}<select name="${name}">${options.map((x) => `<option>${esc(x)}</option>`).join("")}</select></label>`;
+function nav() {
+  const w = state.workspace,
+    s = state.study;
+  $("sidebar").innerHTML =
+    `<div class="brand"><img src="/mark.svg" alt="">ContempQual</div><div class="navlabel">Workspace</div><nav aria-label="Research workspace">${Object.entries(
+      labels,
+    )
+      .map(([key, name]) =>
+        button(
+          name,
+          "view",
+          key,
+          "navitem " + (key === state.view ? "selected" : ""),
+          `data-view="${key}"`,
+        ),
+      )
+      .join("")}</nav>
+    <div class="side-studies"><div class="navlabel">Studies</div>${w.studies.map((x) => `<button class="study-link ${x.id === s.id ? "current" : ""}" data-act="study" data-id="${x.id}"><span class="dot"></span>${esc(x.title)}</button>`).join("")}${button("New study", "new", "plus", "side-new")}</div>
+    <div class="side-foot"><div class="monogram">R</div><div><strong>Researcher</strong><small>Personal workspace</small></div></div>`;
+  $("topbar").innerHTML =
+    `<div class="crumb">${button("", "menu", "menu", "iconbtn mobile-menu", 'aria-label="Toggle navigation"')}${icon("folder")} Workspace ${icon("chev")} <strong>${labels[state.view]}</strong></div><div class="top-actions"><span class="model-state"><span class="dot active"></span>${w.ready ? "Model configured" : "Model offline"}</span>${button("Export", "export", "down", "smallbtn")}</div>`;
+}
+function hero() {
+  const s = state.study;
+  return `<section class="hero"><div class="hero-content"><div class="hero-labels"><span class="eyebrow">Active study</span>${s.demo ? '<span class="tag">Fictional example</span>' : ""}${s.parent ? '<span class="tag">Follow-up study</span>' : ""}</div><h2>${esc(s.title)}</h2><p>${esc(s.question)}</p><div class="hero-meta"><span>${icon("sources")} ${s.sources.length} sources</span><span>${icon("team")} ${state.workspace.agents.length} specialists</span></div></div>${s.demo ? '<div class="hero-art" role="img" aria-label="Engraved illustration of a grocery basket"></div>' : ""}</section>`;
+}
+function evidence(citations) {
+  return (citations || [])
+    .map(
+      (c) =>
+        `<button class="cite" data-act="quote" data-id="${esc(c.source_id)}" data-quote="${esc(c.quote)}"><b>${esc(c.source_id)}</b> “${esc(c.quote)}”</button>`,
+    )
+    .join("");
+}
+function runButton(rid) {
+  return button(
+    "Inspect run",
+    "run",
+    "arrow",
+    "linkbtn",
+    `data-id="${esc(rid)}"`,
+  );
+}
+function chatPanel() {
+  const s = state.study,
+    w = state.workspace;
+  const history = s.messages
+    .map(
+      (m) =>
+        `<article class="message ${m.role}"><div class="message-head">${m.role === "user" ? "Researcher" : "Orchestrator"} <time>${stamp(m.at)}</time></div><p>${esc(m.text)}</p>${evidence(m.evidence)}${m.run ? runButton(m.run) : ""}</article>`,
+    )
+    .join("");
+  const prompts = s.sources.length
+    ? [
+        [
+          "Find the puzzle",
+          "Ask the phenomenon scout to identify the central puzzle in my sources.",
+        ],
+        [
+          "Compare sources",
+          "Delegate a comparison of my sources to the case comparator.",
+        ],
+        ["Run the team", "Run the full research team on my sources."],
+      ]
+    : [
+        [
+          "Plan my evidence",
+          "Ask the evidence planner to propose a sampling strategy for this study.",
+        ],
+      ];
+  return `<section class="panel chatpanel"><div class="panel-head"><div class="inline"><span class="orb">${icon("orchestrator")}</span><div><h2>Orchestrator</h2><p>Research coordination</p></div></div><span class="tag">${s.chat_busy ? "Responding" : "Chat"}</span></div><div class="conversation" id="conversation" role="log" aria-label="Study conversation">
+    ${history || `<div class="welcome"><strong>Where would you like to begin?</strong><p>${s.sources.length ? "We can explore a puzzle in your sources, compare cases, or commission the full team. What would you like to investigate?" : "Tell me about the phenomenon you want to investigate. We can frame the question and ask the evidence planner where to look first."}</p></div>`}
+    ${s.chat_busy ? '<div class="working">The orchestrator is reading your message…</div>' : ""}${
+      latest()?.status === "running"
+        ? `<div class="working">${icon("clock")} ${esc(
+            latest()
+              .active.map((k) => agent(k).name)
+              .join(" · ") || "Preparing handoff",
+          )} ${runButton(latest().id)}</div>`
+        : ""
+    }</div>
+    <div class="chat-foot">${!history ? `<div class="chips">${prompts.map(([lab, q]) => button(lab, "prompt", null, "chip", `data-prompt="${esc(q)}"`)).join("")}</div>` : ""}<form id="chat-form" class="composer"><label class="sr-only" for="chat-input">Message the orchestrator</label><textarea id="chat-input" placeholder="Message the orchestrator…" rows="2" maxlength="2000" required>${esc(state.draft)}</textarea><button class="send" aria-label="Send message" ${s.chat_busy || !w.ready ? "disabled" : ""}>${icon("send")}</button></form>${!w.ready ? '<p class="micro muted">Configure a model in the server environment to use chat.</p>' : ""}</div></section>`;
+}
+function agentStatus(id) {
+  const r = latest();
+  if (r?.active.includes(id)) return "Working";
+  if (r?.outputs[id]) return "Output ready";
+  return "Available";
+}
+function teamPanel() {
+  const order = state.workspace.framework.flatMap((f) => f.roles);
+  return `<section class="panel"><div class="panel-head"><h2>Specialist agents</h2><span class="count">${order.length}</span></div><div class="agent-list">${order.map((id) => `<button class="agent-row" data-act="agent" data-id="${id}">${badge(id)}<span><strong>${agent(id).name}</strong><small>${agentStatus(id)}</small></span>${icon("chev")}</button>`).join("")}</div></section>`;
+}
+function figure() {
+  return `<figure class="panel framework-figure"><div class="figure-scroll">${state.figure}</div><figcaption>ContempQual’s agent mapping for the five recommendations in <em>Contemporary Qualitative Consumer Research: A Forward-Looking Agenda</em>. Select a recommendation to inspect its specialists.</figcaption></figure>`;
+}
+function desk() {
+  return `${hero()}<div class="desk-grid"><div>${chatPanel()}<div class="section-bar"><h2 class="section-title">Research framework</h2>${button("Open figure", "view", "arrow", "linkbtn", 'data-view="framework"')}</div><button class="mini-framework" data-act="view" data-view="framework" aria-label="Open framework figure"><img src="/framework.svg" alt="Five recommendations mapped to seven specialist agents"></button></div>${teamPanel()}</div>`;
+}
+function sourceCard(src) {
+  return `<button class="source-card" data-act="source" data-id="${src.id}"><div class="spread"><span class="eyebrow">${esc(src.id)} · ${esc(src.kind)}</span>${icon("file")}</div><h3>${esc(src.title)}</h3><p>${esc(src.text)}</p><span class="tag">${esc(src.provenance)}</span></button>`;
+}
+function agentCard(id) {
+  const a = agent(id);
+  return `<button class="team-card" data-act="agent" data-id="${id}">${badge(id)}<h3>${a.name}</h3><p>${a.task}</p><small>${agentStatus(id)}</small></button>`;
+}
+const statuses = {
+  running: "Running",
+  review: "Awaiting researcher review",
+  complete: "Complete",
+  failed: "Interrupted",
+};
+function runList() {
+  const rs = [...state.study.runs].reverse();
+  return rs.length
+    ? rs
+        .map(
+          (r) =>
+            `<div class="panel run spread"><div><strong>${r.target === "team" ? "Research team" : agent(r.target).name}</strong><div class="micro muted">${stamp(r.at)} · ${statuses[r.status]} · ${Object.keys(r.outputs).length} outputs</div></div>${runButton(r.id)}</div>`,
+        )
+        .join("")
+    : '<div class="panel empty">Agent handoffs will appear here when you commission a task.</div>';
+}
+function render() {
+  const s = state.study,
+    w = state.workspace;
+  document.title = `${labels[state.view]} · ContempQual`;
+  const activeInput = document.activeElement?.id === "chat-input";
+  const caret = activeInput ? document.activeElement.selectionStart : 0;
+  const prevLog = $("conversation");
+  const stick =
+    !prevLog ||
+    prevLog.scrollHeight - prevLog.scrollTop - prevLog.clientHeight < 30;
+  const oldScroll = prevLog?.scrollTop || 0;
+  nav();
+  const headAction =
+    state.view === "sources"
+      ? button("Add source", "add-source", "plus", "button primary")
+      : state.view === "framework"
+        ? '<a class="button" href="/framework.svg" download="ContempQual-framework.svg">Download figure</a>'
+        : state.view === "team"
+          ? button("Run team", "start-team", "team", "button primary")
+          : state.view === "desk"
+            ? button("New study", "new", "plus")
+            : button("Revise question", "revise", "designer");
+  let content = "";
+  if (state.view === "desk") content = desk();
+  if (state.view === "team")
+    content =
+      w.framework
+        .map(
+          (f, i) =>
+            `<div class="section-bar"><h2 class="section-title group-title"><span>${String(i + 1).padStart(2, "0")}</span>${esc(f.title)}</h2></div><div class="team-grid">${f.roles.map(agentCard).join("")}</div>`,
+        )
+        .join("") +
+      `<div class="section-bar"><h2 class="section-title">Agent runs</h2></div>${runList()}`;
+  if (state.view === "sources")
+    content = `<p class="muted">Source material for ${esc(s.title)}.</p>${s.sources.length ? `<div class="source-strip">${s.sources.map(sourceCard).join("")}</div>` : '<div class="panel empty">Add an interview, field note, diary, or other text to begin examining evidence.</div>'}`;
+  if (state.view === "framework")
+    content =
+      figure() +
+      `<div class="section-bar"><h2 class="section-title">The five recommendations</h2></div><div class="col">${w.framework.map((f, i) => `<button class="panel framework-row" data-act="pillar" data-index="${i}"><span class="number">${String(i + 1).padStart(2, "0")}</span><div><strong>${esc(f.title)}</strong><p>${esc(f.purpose)}</p></div>${icon("chev")}</button>`).join("")}</div>`;
+  if (state.view === "journal")
+    content = `${s.parent ? `<div class="notice">Continues <button class="linkbtn" data-act="study" data-id="${s.parent.id}">${esc(s.parent.title)}</button><br>${esc(s.parent.interpretation)}</div>` : ""}<h2 class="section-title">Agent runs</h2><div class="run-list">${runList()}</div><div class="section-bar"><h2 class="section-title">Decision log</h2></div><div class="panel">${[
+      ...s.journal,
+    ]
+      .reverse()
+      .map(
+        (e) =>
+          `<div class="audit-row"><time>${stamp(e.at)}</time><strong>${esc(e.actor)}</strong><span>${esc(e.text)}</span></div>`,
+      )
+      .join("")}</div>`;
+  $("page").innerHTML =
+    `<div class="page-head"><h1>${labels[state.view]}</h1>${headAction}</div>${content}`;
+  if ($("conversation"))
+    $("conversation").scrollTop = stick
+      ? $("conversation").scrollHeight
+      : oldScroll;
+  if (activeInput && $("chat-input")) {
+    $("chat-input").focus({ preventScroll: true });
+    $("chat-input").setSelectionRange(caret, caret);
+  }
+}
+async function refresh() {
+  const sid = state.study.id;
+  const fresh = await request("/api/studies/" + sid);
+  if (state.study.id !== sid) return;
+  state.study = fresh;
+  render();
+}
+async function choose(id) {
+  const study = await request("/api/studies/" + id);
+  state.study = study;
+  state.view = "desk";
+  state.draft = "";
+  localStorage.setItem("cq-study", id);
+  render();
+}
+async function sendChat(message) {
+  if (!message.trim() || state.study.chat_busy) return;
+  const f = $("chat-form");
+  if (f) f.querySelector("button").disabled = true;
+  try {
+    await request(apiRoot() + "/chat", { message: message.trim() });
+    state.draft = "";
+    await refresh();
+  } catch (error) {
+    if (f) f.querySelector("button").disabled = false;
+    throw error;
+  }
+}
+function showSource(id, quote = "") {
+  const s = state.study.sources.find((x) => x.id === id);
+  if (!s) return;
+  const start = quote ? s.text.indexOf(quote) : -1;
+  const passage =
+    start < 0
+      ? esc(s.text)
+      : esc(s.text.slice(0, start)) +
+        "<mark>" +
+        esc(quote) +
+        "</mark>" +
+        esc(s.text.slice(start + quote.length));
+  dialog(
+    s.title,
+    `<div class="row wrap"><span class="tag">${esc(s.id)} · ${esc(s.kind)}</span><span class="tag">${esc(s.provenance)}</span></div><p class="muted">${esc(s.context)}</p><div class="source-body">${passage}</div>`,
+  );
+}
+function showAgent(id) {
+  const a = agent(id),
+    f = state.workspace.framework.find((x) => x.roles.includes(id));
+  const r = [...state.study.runs].reverse().find((r) => r.outputs[id]);
+  dialog(
+    a.name,
+    `<span class="eyebrow">${esc(a.artifact)}</span><p>${esc(a.task)}</p><h3>Framework recommendation</h3><p>${esc(f.title)}</p><h3>Inputs</h3><p>${esc(["Study question", id === "curator" ? "Available sources" : "Source corpus", ...a.parents.map((k) => agent(k).artifact), ...(id === "designer" ? ["Researcher’s reviewed interpretation"] : [])].join(" · "))}</p>${r ? `<h3>Latest output</h3>${items(a, r)}` : ""}<div class="form-end">${id === "designer" ? button("Inspect runs", "view", "journal", "button", 'data-view="journal"') : button("Commission agent", "commission", "arrow", "button primary", `data-id="${id}"`)}</div>`,
+  );
+}
+function items(a, r) {
+  return r.outputs[a.id].result.items
+    .map(
+      (item, i) =>
+        `<div class="artifact"><h4>${esc(item[a.heading])}</h4><p>${esc(item[a.body])}</p>${evidence(item.evidence)}${a.id === "designer" ? button("Start linked study", "follow", "plus", "smallbtn", `data-id="${r.id}" data-index="${i}"`) : ""}</div>`,
+    )
+    .join("");
+}
+function showRun(id) {
+  const r = state.study.runs.find((r) => r.id === id);
+  if (!r) return;
+  dialog(
+    "Research run",
+    `<div class="badge-line">${stamp(r.at)} · ${statuses[r.status]} · ${r.source_ids.length} sources</div><p>${esc(r.focus || r.question)}</p>${r.active.length ? `<p class="working">Working · ${esc(r.active.map((k) => agent(k).name).join(", "))}</p>` : ""}${r.error ? `<p class="notice">${esc(r.error)}</p>` : ""}
+    ${Object.keys(r.outputs)
+      .map(
+        (id) =>
+          `<details ${id === "critic" && r.status === "review" ? "open" : ""}><summary>${esc(agent(id).name)} · ${esc(agent(id).artifact)}</summary><p class="micro muted">${esc(r.outputs[id].model)} · ${stamp(r.outputs[id].at)}</p>${items(agent(id), r)}</details>`,
+      )
+      .join("")}
+    ${r.review ? `<h3>Researcher interpretation</h3><p>${esc(r.review.interpretation)}</p>` : ""}<div class="form-end">${r.status === "review" ? button("Review interpretation", "review", null, "button primary", `data-id="${r.id}"`) : r.status === "failed" ? button("Resume run", "retry", null, "button", `data-id="${r.id}"`) : r.status === "running" ? button("Refresh progress", "reload-run", null, "smallbtn", `data-id="${r.id}"`) : ""}</div>`,
+  );
+}
+function openPillar(i) {
+  const f = state.workspace.framework[i];
+  dialog(
+    f.title,
+    `<p>${esc(f.purpose)}</p><div class="col">${f.roles.map(agentCard).join("")}</div>`,
+  );
+}
+function showReview(id) {
+  const r = state.study.runs.find((x) => x.id === id);
+  const initial = r.outputs.theorist.result.items
+    .map((x) => x.explanation + " — " + x.mechanism)
+    .join("\n\n");
+  form(
+    "Review the interpretation",
+    `<h3>Provisional explanation</h3>${items(agent("theorist"), r)}<h3>Negative-case check</h3>${items(agent("critic"), r)}${area("Your interpretation for the study designer", "interpretation", 3000, initial)}`,
+    "Send to study designer",
+    "review",
+    `data-id="${id}"`,
+  );
+}
+async function clickAction(el) {
+  const act = el.dataset.act,
+    id = el.dataset.id,
+    idx = Number(el.dataset.index);
+  if (act === "close") return $("modal").close();
+  if (act === "menu") return $("sidebar").classList.toggle("open");
+  if (act === "view" || act === "study") {
+    $("modal").close();
+    $("sidebar").classList.remove("open");
+    if (act === "study") await choose(id);
+    else {
+      state.view = el.dataset.view;
+      render();
+    }
+    window.scrollTo(0, 0);
+    return;
+  }
+  if (act === "new")
+    return form(
+      "New study",
+      input("Study title", "title", 140) +
+        area("Phenomenon or research question", "question", 2000),
+      "Create study",
+      "new",
+    );
+  if (act === "revise")
+    return form(
+      "Revise the research question",
+      area("Research question", "question", 2000, state.study.question) +
+        area("What prompted the change?", "reason", 1500),
+      "Record revision",
+      "question",
+    );
+  if (act === "export")
+    return dialog(
+      "Export study",
+      `<p>Download the study report or the full audit record, including the corpus, prompts, model responses, and researcher decisions.</p><div class="col"><a class="button" href="${apiRoot()}/report" download>Download Markdown report</a><a class="button" href="${apiRoot()}/audit" download>Download JSON audit record</a></div>`,
+    );
+  if (act === "add-source")
+    return form(
+      "Add source",
+      input("Source title", "title", 140) +
+        `<div class="form-pair">${select("Source type", "kind", state.workspace.kinds)}${select("Provenance", "provenance", state.workspace.provenance)}</div>` +
+        area("Context, date, or origin", "context", 600, "", false) +
+        `<label class="formfield">Import a text file (optional)<input type="file" id="source-file" accept=".txt,.md,text/plain"></label>` +
+        area("Source text", "text", 18000),
+      "Add to library",
+      "source",
+    );
+  if (act === "source" || act === "quote")
+    return showSource(id, el.dataset.quote);
+  if (act === "agent") return showAgent(id);
+  if (act === "run") return showRun(id);
+  if (act === "reload-run") {
+    await refresh();
+    return showRun(id);
+  }
+  if (act === "review") return showReview(id);
+  if (act === "follow")
+    return form(
+      "Start a follow-up study",
+      input("Title of the new study", "title", 140) +
+        `<p class="micro muted">The new study inherits the reviewed interpretation and this research design. Add its own evidence when collected.</p>`,
+      "Create follow-up",
+      "follow",
+      `data-id="${id}" data-index="${idx}"`,
+    );
+  if (act === "pillar") return openPillar(idx);
+  if (act === "commission" || act === "start-team")
+    return form(
+      act === "commission"
+        ? "Commission " + agent(id).name
+        : "Commission the research team",
+      area("Researcher focus (optional)", "focus", 2000, "", false) +
+        `<p class="micro muted">The study corpus will be processed by ${esc(state.workspace.model)}.</p>`,
+      "Start analysis",
+      "start",
+      `data-id="${id || "team"}"`,
+    );
+  if (act === "prompt") return sendChat(el.dataset.prompt);
+  if (act === "retry") {
+    await request(`${apiRoot()}/runs/${id}/retry`, {});
+    await refresh();
+    return showRun(id);
+  }
+}
+document.addEventListener("input", (e) => {
+  if (e.target.id === "chat-input") state.draft = e.target.value;
+});
+document.addEventListener("change", async (e) => {
+  if (e.target.id !== "source-file") return;
+  const file = e.target.files[0];
+  if (!file) return;
+  if (file.size > 72000)
+    return toast("Choose a source of up to 18,000 characters.");
+  const text = await file.text();
+  if (text.length > 18000)
+    return toast("This source exceeds 18,000 characters.");
+  const form = e.target.form;
+  form.elements.text.value = text;
+  if (!form.elements.title.value) form.elements.title.value = file.name;
+});
+document.addEventListener("keydown", (e) => {
+  if (
+    e.target.id === "chat-input" &&
+    e.key === "Enter" &&
+    !e.shiftKey &&
+    !e.isComposing
+  ) {
+    e.preventDefault();
+    e.target.form.requestSubmit();
+  }
+  const pillar = e.target.closest?.("[data-pillar]");
+  if (pillar && ["Enter", " "].includes(e.key)) {
+    e.preventDefault();
+    openPillar(Number(pillar.dataset.pillar) - 1);
+  }
+});
+document.addEventListener("click", (e) => {
+  if (e.target === $("modal")) return $("modal").close();
+  const el = e.target.closest("[data-act]");
+  if (el) {
+    clickAction(el).catch((err) => toast(err.message));
+    return;
+  }
+  const pillar = e.target.closest("[data-pillar]");
+  if (pillar) openPillar(Number(pillar.dataset.pillar) - 1);
+  if (!e.target.closest("#sidebar")) $("sidebar").classList.remove("open");
+});
+document.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target;
+  if (f.id === "chat-form") {
+    try {
+      await sendChat($("chat-input").value);
+    } catch (err) {
+      toast(err.message);
+    }
+    return;
+  }
+  const btn = f.querySelector('[type="submit"]');
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  const data = Object.fromEntries(new FormData(f)),
+    k = f.dataset.form;
+  try {
+    if (k === "new" || k === "follow") {
+      const created = await request(
+        k === "new"
+          ? "/api/studies"
+          : `${apiRoot()}/runs/${f.dataset.id}/follow-up`,
+        { ...data, index: Number(f.dataset.index || 0) },
+      );
+      state.workspace = await request("/api/workspace");
+      await choose(created.id);
+    } else {
+      if (k === "source") await request(apiRoot() + "/sources", data);
+      if (k === "question") await request(apiRoot() + "/question", data);
+      if (k === "start")
+        await request(apiRoot() + "/runs", { ...data, target: f.dataset.id });
+      if (k === "review")
+        await request(`${apiRoot()}/runs/${f.dataset.id}/review`, data);
+      if (k === "start" || k === "review") state.view = "desk";
+      await refresh();
+    }
+    $("modal").close();
+  } catch (err) {
+    f.querySelector(".form-error").textContent = err.message;
+    btn.disabled = false;
+  }
+});
+async function init() {
+  const [w, svg] = await Promise.all([
+    request("/api/workspace"),
+    fetch("/framework.svg").then((r) => r.text()),
+  ]);
+  state.workspace = w;
+  state.figure = svg;
+  const last = localStorage.getItem("cq-study");
+  await choose(w.studies.some((s) => s.id === last) ? last : w.studies[0].id);
+  setInterval(async () => {
+    if (
+      state.loading ||
+      !state.study ||
+      !(
+        state.study.chat_busy ||
+        state.study.runs.some((r) => r.status === "running")
+      )
+    )
+      return;
+    state.loading = true;
+    try {
+      await refresh();
+    } catch (err) {
+      toast(err.message);
+    } finally {
+      state.loading = false;
+    }
+  }, 1700);
+}
+init().catch((err) => {
+  $("page").textContent = "Could not open the workspace. " + err.message;
+});

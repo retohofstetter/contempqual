@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: contempqual
+    runtime: python
+    plan: 0.5c-512mb
+    buildCommand: pip install -r requirements.txt
+    startCommand: waitress-serve --listen=0.0.0.0:$PORT --call contempqual.server:create_app
+    healthCheckPath: /healthz
+    disk:
+      name: study-data
+      mountPath: /var/data/contempqual
+      sizeGB: 1
+    envVars:
+      - key: CQ_DB
+        value: /var/data/contempqual/workspace.sqlite3
+      - key: CQ_MODEL
+        value: gpt-4.1-mini
+      - key: CQ_WORKSPACE_PASSWORD
+        generateValue: true
+      - key: OPENAI_API_KEY
+        sync: false
