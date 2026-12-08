@@ -1,13 +1,12 @@
-import base64
 import io
 import json
-import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 from contempqual.server import create_app
+from contempqual.store import example
 
 
 class HostedWorkspaceTests(unittest.TestCase):
@@ -15,44 +14,64 @@ class HostedWorkspaceTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.db = Path(temp.name) / "workspace.sqlite3"
-        env = patch.dict(os.environ, {"RENDER": "true", "CQ_WORKSPACE_PASSWORD": "local-test-only"})
-        env.start()
-        self.addCleanup(env.stop)
         self.app = create_app(str(self.db))
 
-    def request(self, path, data=None, authenticated=False):
-        body = json.dumps(data).encode() if data else b""
+    def request(self, path, data=None, session=""):
+        body = json.dumps(data).encode() if data is not None else b""
         env = {
             "PATH_INFO": path,
-            "REQUEST_METHOD": "POST" if data else "GET",
+            "REQUEST_METHOD": "POST" if data is not None else "GET",
             "wsgi.input": io.BytesIO(body),
             "CONTENT_TYPE": "application/json",
             "CONTENT_LENGTH": str(len(body)),
         }
-        if authenticated:
-            env["HTTP_AUTHORIZATION"] = "Basic " + base64.b64encode(b"researcher:local-test-only").decode()
+        env["HTTP_X_CQ_SESSION"] = session
         status = []
         result = self.app(env, lambda line, headers: status.append(int(line.split()[0])))
-        return status[0], json.loads(b"".join(result))
+        body = b"".join(result)
+        return status[0], body if path == "/" else json.loads(body)
 
-    def test_health_is_public_and_study_routes_require_sign_in(self):
+    def session(self):
+        status, data = self.request("/api/sessions", {})
+        self.assertEqual(status, 201)
+        self.assertRegex(data["id"], r"^[0-9a-f]{32}$")
+        return data["id"]
+
+    def test_public_entry_and_isolated_studies(self):
+        self.assertEqual(self.request("/")[0], 200)
         self.assertEqual(self.request("/healthz")[0], 200)
-        self.assertEqual(self.request("/api/workspace")[0], 401)
-        self.assertEqual(
-            self.request("/api/studies", {"title": "Example", "question": "Which case?"})[0], 401
-        )
-        self.assertEqual(self.request("/api/workspace", authenticated=True)[0], 200)
+        a, b = self.session(), self.session()
+        self.assertNotEqual(a, b)
+        workspace = self.request("/api/workspace", session=a)[1]
+        sid = workspace["studies"][0]["id"]
+        path = "/api/studies/" + sid
+        self.assertTrue(self.request(path, session=a)[1]["demo"])
+        self.assertNotIn(sid, [s["id"] for s in self.request("/api/workspace", session=b)[1]["studies"]])
+        for other in ("", "unknown", b):
+            for suffix in ("", "/audit", "/report"):
+                self.assertEqual(self.request(path + suffix, session=other)[0], 404)
+            self.assertEqual(self.request(path + "/question", {"question": "Changed?", "reason": "Test"}, other)[0], 404)
 
-    def test_authenticated_study_survives_restart(self):
+    def test_session_and_study_survive_restart(self):
+        session = self.session()
         status, new = self.request(
-            "/api/studies", {"title": "Diary study", "question": "What changed?"}, True
+            "/api/studies", {"title": "Diary study", "question": "What changed?"}, session
         )
         self.assertEqual(status, 200)
         self.app = create_app(str(self.db))
-        _, saved = self.request("/api/studies/" + new["id"], authenticated=True)
+        _, saved = self.request("/api/studies/" + new["id"], session=session)
         self.assertEqual(saved["question"], "What changed?")
 
-    def test_hosted_process_requires_password(self):
-        with patch.dict(os.environ, {"CQ_WORKSPACE_PASSWORD": ""}):
-            with self.assertRaisesRegex(RuntimeError, "CQ_WORKSPACE_PASSWORD"):
-                create_app(str(self.db))
+    def test_legacy_database_migration_is_private_and_idempotent(self):
+        self.db = self.db.with_name("legacy.sqlite3")
+        legacy = example()
+        with sqlite3.connect(self.db) as conn:
+            conn.execute("CREATE TABLE studies (id TEXT PRIMARY KEY, doc TEXT NOT NULL)")
+            conn.execute("INSERT INTO studies VALUES (?, ?)", (legacy["id"], json.dumps(legacy)))
+        self.app = create_app(str(self.db))
+        with sqlite3.connect(self.db) as conn:
+            legacy_session = conn.execute("SELECT session_id FROM studies").fetchone()[0]
+        path = "/api/studies/" + legacy["id"]
+        self.assertEqual(self.request(path, session=self.session())[0], 404)
+        self.app = create_app(str(self.db))
+        self.assertEqual(self.request(path, session=legacy_session)[1]["sources"], legacy["sources"])

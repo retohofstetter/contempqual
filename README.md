@@ -1,6 +1,6 @@
 # ContempQual
 
-ContempQual is a single-researcher web workspace for contemporary qualitative consumer research. A conversational orchestrator commissions specialists, passes their outputs to dependent agents, and keeps a record of the evidence and the researcher’s interpretation. The sample study about grocery shopping contains three explicitly fictional sources.
+ContempQual is a session-based web workspace for contemporary qualitative consumer research. A conversational orchestrator commissions specialists, passes their outputs to dependent agents, and keeps a record of the evidence and the researcher’s interpretation. The sample study about grocery shopping contains three explicitly fictional sources.
 
 ## Run the website
 
@@ -26,16 +26,18 @@ llama-server -m /path/to/Qwen3-4B-Instruct-2507-Q4_K_M.gguf \
 
 To use OpenAI instead, unset `CQ_MODEL_URL`, supply `OPENAI_API_KEY` in the server environment, and set `CQ_MODEL=gpt-6-astra`. Source texts, study context, and relevant handoffs go to the configured inference provider. With no provider configured, the workspace still supports reading the example, managing sources, and viewing the framework.
 
-The server binds to loopback by default and stores study records in `.data/workspace.sqlite3`. Use `--db` to choose a different location. Run one application process per database. For shared hosting, place authentication and access controls in front of the application. The model and database are separate from the source distribution.
+The server binds to loopback by default and stores study records in `.data/workspace.sqlite3`. Use `--db` to choose a different location. Run one application process per database. Choose **New session** to create a workspace. Each session starts with its own copy of the example study. Open **Session** to find its ID or copy its link. Anyone with either can read and edit that session. The session ID travels in the link fragment and the `X-CQ-Session` request header. The model and database are separate from the source distribution.
 
 ## Deploy on Render
 
-The included Render Blueprint defines a single Python web service running Waitress, a persistent 1 GB disk for SQLite, and a generated workspace password. It selects the paid 512 MB web service. Model inference runs at the configured provider.
+The included Render Blueprint defines a single Python web service running Waitress and a persistent 1 GB disk for SQLite. It selects the paid 512 MB web service. Model inference runs at the configured provider.
 
 1. Push this project to the repository root. In the [Render Dashboard](https://dashboard.render.com/), choose **New → Blueprint**, connect the repository, and review the service and disk charges.
 2. Supply a valid `OPENAI_API_KEY` in Render's environment prompt. The default hosted model is `gpt-6-astra`. For a different provider, configure a reachable HTTPS `CQ_MODEL_URL`, model alias, and provider credential before deploying.
-3. Deploy. Render checks `/healthz`. Open the service's HTTPS URL and sign in with username `researcher` and the generated `CQ_WORKSPACE_PASSWORD` in the service's **Environment** settings.
+3. Deploy. Render checks `/healthz`. Open the service’s HTTPS URL and choose **New session**, or enter an existing session ID.
 4. Open the fictional example and ask the orchestrator to commission the evidence planner. Completed agent outputs appear in the research journal. The database lives on the mounted disk across redeploys.
+
+When upgrading a database from the single-user version, its existing studies stay together in a separate session. The service owner can retrieve that session ID from the earliest row of the original database with `SELECT session_id FROM studies ORDER BY rowid LIMIT 1`.
 
 ## The research framework
 
