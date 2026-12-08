@@ -81,28 +81,35 @@ def add_source(s, title, kind, origin, body, provenance):
     return source
 
 
-class Store:
+class Sessions:
     def __init__(self, path):
         self.path = path
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         with self.connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL")
-            conn.execute("CREATE TABLE IF NOT EXISTS studies (id TEXT PRIMARY KEY, doc TEXT NOT NULL)")
-            if not conn.execute("SELECT id FROM studies LIMIT 1").fetchone():
-                doc = example()
-                conn.execute("INSERT INTO studies VALUES (?, ?)", (doc["id"], json.dumps(doc)))
-        for s in self.all():
-            if s["chat_busy"] or any(r["status"] == "running" for r in s["runs"]):
-                with self.edit(s["id"]) as d:
-                    d["chat_busy"] = False
-                    for r in d["runs"]:
-                        if r["status"] == "running":
-                            r.update(
-                                status="failed", error="Server restarted during the analysis.", active=[]
-                            )
-                    event(
-                        d, "System", "The interrupted operation was closed. Completed outputs are preserved."
-                    )
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS studies (
+                    id TEXT PRIMARY KEY, doc TEXT NOT NULL, session_id TEXT NOT NULL
+                )
+            """)
+            if "session_id" not in {row[1] for row in conn.execute("PRAGMA table_info(studies)")}:
+                conn.execute("ALTER TABLE studies ADD COLUMN session_id TEXT")
+                conn.execute("UPDATE studies SET session_id=?", (uuid4().hex,))
+            conn.execute("CREATE INDEX IF NOT EXISTS studies_session ON studies(session_id)")
+            interrupted = conn.execute("""
+                SELECT id, doc FROM studies WHERE json_extract(doc, '$.chat_busy') OR EXISTS (
+                    SELECT 1 FROM json_each(doc, '$.runs') WHERE json_extract(value, '$.status')='running'
+                )
+            """)
+            for sid, raw in interrupted.fetchall():
+                study = json.loads(raw)
+                study["chat_busy"] = False
+                for run in study["runs"]:
+                    if run["status"] == "running":
+                        run.update(status="failed", error="Server restarted during the analysis.", active=[])
+                event(study, "System", "The interrupted operation was closed. Completed outputs are preserved.")
+                conn.execute("UPDATE studies SET doc=? WHERE id=?", (json.dumps(study), sid))
 
     @contextmanager
     def connect(self):
@@ -113,13 +120,42 @@ class Store:
         finally:
             conn.close()
 
-    def create(self, doc):
+    def create(self):
+        store = Store(self, uuid4().hex)
+        store.create(example())
+        return store
+
+    def open(self, session_id):
         with self.connect() as conn:
-            conn.execute("INSERT INTO studies VALUES (?, ?)", (doc["id"], json.dumps(doc)))
+            if not conn.execute("SELECT 1 FROM studies WHERE session_id=? LIMIT 1", (session_id,)).fetchone():
+                raise KeyError("Session not found.")
+        return Store(self, session_id)
+
+
+class Store:
+    def __init__(self, sessions, session_id):
+        self.sessions = sessions
+        self.session_id = session_id
+
+    def _insert(self, conn, doc):
+        conn.execute(
+            "INSERT INTO studies(id, session_id, doc) VALUES (?, ?, ?)",
+            (doc["id"], self.session_id, json.dumps(doc)),
+        )
+
+    def _save(self, conn, doc):
+        conn.execute(
+            "UPDATE studies SET doc=? WHERE session_id=? AND id=?",
+            (json.dumps(doc), self.session_id, doc["id"]),
+        )
+
+    def create(self, doc):
+        with self.sessions.connect() as conn:
+            self._insert(conn, doc)
 
     def create_followup(self, parent_id, run_id, index, child):
         """Record both ends of a study link together. A repeated selection reopens it."""
-        with self.connect() as conn:
+        with self.sessions.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             parent = self._read(conn, parent_id)
             run = next(r for r in parent["runs"] if r["id"] == run_id)
@@ -128,28 +164,29 @@ class Store:
                 return self._read(conn, links[str(index)])
             links[str(index)] = child["id"]
             event(parent, "Researcher", "Opened follow-up study · " + child["title"])
-            conn.execute("INSERT INTO studies VALUES (?, ?)", (child["id"], json.dumps(child)))
-            conn.execute("UPDATE studies SET doc=? WHERE id=?", (json.dumps(parent), parent_id))
+            self._insert(conn, child)
+            self._save(conn, parent)
             return child
 
     def all(self):
-        with self.connect() as conn:
-            return [json.loads(row[0]) for row in conn.execute("SELECT doc FROM studies ORDER BY rowid")]
+        with self.sessions.connect() as conn:
+            rows = conn.execute("SELECT doc FROM studies WHERE session_id=? ORDER BY rowid", (self.session_id,))
+            return [json.loads(row[0]) for row in rows]
 
     def get(self, sid):
-        with self.connect() as conn:
+        with self.sessions.connect() as conn:
             return self._read(conn, sid)
 
     def _read(self, conn, sid):
-        row = conn.execute("SELECT doc FROM studies WHERE id=?", (sid,)).fetchone()
+        row = conn.execute("SELECT doc FROM studies WHERE session_id=? AND id=?", (self.session_id, sid)).fetchone()
         if not row:
             raise KeyError("Study not found.")
         return json.loads(row[0])
 
     @contextmanager
     def edit(self, sid):
-        with self.connect() as conn:
+        with self.sessions.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             doc = self._read(conn, sid)
             yield doc
-            conn.execute("UPDATE studies SET doc=? WHERE id=?", (json.dumps(doc), sid))
+            self._save(conn, doc)

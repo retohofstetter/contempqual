@@ -8,7 +8,7 @@ from unittest.mock import patch
 from contempqual.agents import BY_ID, FRAMEWORK, check_evidence
 from contempqual.engine import Conflict, Engine
 from contempqual.server import public_study, report
-from contempqual.store import Store, new_study
+from contempqual.store import Sessions, new_study
 
 
 class RecordedModel:
@@ -48,7 +48,7 @@ class ResearchTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.db = os.path.join(folder.name, "research.sqlite")
-        self.store = Store(self.db)
+        self.store = Sessions(self.db).create()
         self.sid = self.store.all()[0]["id"]
         self.model = RecordedModel()
         self.engine = Engine(self.store, self.model)
@@ -122,7 +122,7 @@ class ResearchTests(unittest.TestCase):
         with self.store.edit(self.sid) as s:
             s["chat_busy"] = True
             s["runs"][0]["status"] = "running"
-        recovered = Store(self.db).get(self.sid)
+        recovered = Sessions(self.db).open(self.store.session_id).get(self.sid)
         self.assertFalse(recovered["chat_busy"])
         self.assertEqual(recovered["runs"][0]["status"], "failed")
 

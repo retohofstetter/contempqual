@@ -1,8 +1,6 @@
-"""Single-user workspace server. Run with python -m contempqual.server."""
+"""Session-based workspace server. Run with python -m contempqual.server."""
 
 import argparse
-import base64
-import hmac
 import os
 import json
 import mimetypes
@@ -14,7 +12,7 @@ from wsgiref.simple_server import make_server
 from .agents import FRAMEWORK, TEAM
 from .engine import Conflict, Engine, run_by_id
 from .provider import Model, ModelError
-from .store import Store, add_source, event, new_study
+from .store import Sessions, add_source, event, new_study
 
 STATIC = Path(__file__).parent / "static"
 KINDS = [
@@ -102,14 +100,9 @@ def response(code, body, mime="application/json", filename=None):
 
 
 class Workspace:
-    def __init__(self, store, model, password):
-        self.store = store
+    def __init__(self, sessions, model):
+        self.sessions = sessions
         self.model = model
-        self.engine = Engine(store, model)
-        self.authorization = None
-        if password:
-            encoded = base64.b64encode(("researcher:" + password).encode())
-            self.authorization = b"Basic " + encoded
 
     def __call__(self, environ, start_response):
         method = environ["REQUEST_METHOD"]
@@ -117,17 +110,25 @@ class Workspace:
         try:
             if path == "/healthz" and method in ("GET", "HEAD"):
                 result = response(200, {"status": "ok"})
-            elif self.authorization and not hmac.compare_digest(
-                environ.get("HTTP_AUTHORIZATION", "").encode(), self.authorization
-            ):
-                result = response(401, {"error": "Sign in to the research workspace."})
-                result[1].append(("WWW-Authenticate", 'Basic realm="ContempQual", charset="UTF-8"'))
+            elif path == "/api/sessions" and method == "POST":
+                read_json(environ)
+                result = response(201, {"id": self.sessions.create().session_id})
+            elif path.startswith("/api/"):
+                store = self.sessions.open(environ.get("HTTP_X_CQ_SESSION", ""))
+                api = StudyAPI(store, self.model)
+                if method in ("GET", "HEAD"):
+                    result = api.get(path)
+                elif method == "POST":
+                    data = api.action(path.strip("/").split("/"), read_json(environ))
+                    result = response(200, data or {"ok": True})
+                else:
+                    result = response(405, {"error": "Method not allowed."})
             elif method in ("GET", "HEAD"):
-                result = self.get(path)
-            elif method == "POST":
-                result = self.post(path, environ)
+                result = static_asset(path)
             else:
                 result = response(405, {"error": "Method not allowed."})
+        except PermissionError as exc:
+            result = response(403, {"error": str(exc)})
         except KeyError as exc:
             result = response(404, {"error": exc.args[0]})
         except Conflict as exc:
@@ -139,6 +140,34 @@ class Workspace:
         code, headers, body = result
         start_response(f"{code} {HTTPStatus(code).phrase}", headers)
         return [b"" if method == "HEAD" else body]
+
+
+def static_asset(path):
+    asset = (STATIC / (path.strip("/") or "index.html")).resolve()
+    if not asset.is_relative_to(STATIC.resolve()) or not asset.is_file():
+        raise KeyError("Page not found.")
+    mime = mimetypes.guess_type(str(asset))[0] or "application/octet-stream"
+    return response(200, asset.read_bytes(), mime)
+
+
+def read_json(environ):
+    content_type = environ.get("CONTENT_TYPE", "").split(";", 1)[0]
+    if environ.get("HTTP_SEC_FETCH_SITE") == "cross-site" or content_type != "application/json":
+        raise PermissionError("Use this workspace to submit changes.")
+    length = int(environ.get("CONTENT_LENGTH") or "0")
+    if not 0 < length <= 200000:
+        raise ValueError("Request exceeds the supported size.")
+    data = json.loads(environ["wsgi.input"].read(length))
+    if not isinstance(data, dict):
+        raise ValueError("Expected a JSON object.")
+    return data
+
+
+class StudyAPI:
+    def __init__(self, store, model):
+        self.store = store
+        self.model = model
+        self.engine = Engine(store, model)
 
     def get(self, path):
         if path == "/api/workspace":
@@ -168,24 +197,7 @@ class Workspace:
                 return response(
                     200, report(s).encode(), "text/markdown; charset=utf-8", "contempqual-study.md"
                 )
-        asset = (STATIC / (path.strip("/") or "index.html")).resolve()
-        if not asset.is_relative_to(STATIC.resolve()) or not asset.is_file():
-            raise KeyError("Page not found.")
-        mime = mimetypes.guess_type(str(asset))[0] or "application/octet-stream"
-        return response(200, asset.read_bytes(), mime)
-
-    def post(self, path, environ):
-        content_type = environ.get("CONTENT_TYPE", "").split(";", 1)[0]
-        if environ.get("HTTP_SEC_FETCH_SITE") == "cross-site" or content_type != "application/json":
-            return response(403, {"error": "Use this workspace to submit changes."})
-        length = int(environ.get("CONTENT_LENGTH") or "0")
-        if not 0 < length <= 200000:
-            raise ValueError("Request exceeds the supported size.")
-        data = json.loads(environ["wsgi.input"].read(length))
-        if not isinstance(data, dict):
-            raise ValueError("Expected a JSON object.")
-        result = self.action(path.strip("/").split("/"), data)
-        return response(200, result or {"ok": True})
+        raise KeyError("Unknown endpoint.")
 
     def action(self, path, data):
         store, engine = self.store, self.engine
@@ -259,11 +271,8 @@ class Workspace:
 
 
 def create_app(db=None):
-    password = os.getenv("CQ_WORKSPACE_PASSWORD")
-    if os.getenv("RENDER") and not password:
-        raise RuntimeError("Set CQ_WORKSPACE_PASSWORD before starting the hosted workspace.")
     path = db or os.getenv("CQ_DB", ".data/workspace.sqlite3")
-    return Workspace(Store(path), Model(), password)
+    return Workspace(Sessions(path), Model())
 
 
 def main():

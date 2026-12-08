@@ -988,6 +988,36 @@ mark {
 .button {
   text-decoration: none;
 }
+.session-home {
+  margin: 0;
+  padding: clamp(32px, 12vh, 140px) 20px;
+}
+.session-card {
+  max-width: 480px;
+  margin: 0 auto;
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: clamp(24px, 5vw, 44px);
+}
+.session-card .brand {
+  padding: 0;
+}
+.session-card h1 {
+  margin: 32px 0 6px;
+}
+.session-card > p {
+  margin: 0 0 20px;
+}
+.session-card #open-session {
+  border-top: 1px solid var(--line);
+  margin-top: 26px;
+  padding-top: 20px;
+}
+.session-id {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
 @media (min-width: 1500px) {
   #sidebar {
     width: 250px;

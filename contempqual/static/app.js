@@ -36,21 +36,33 @@ const stamp = (at) =>
   });
 const badge = (id) => `<span class="avatar">${icon(id)}</span>`;
 const apiRoot = () => "/api/studies/" + state.study.id;
-async function request(path, data) {
-  const r = await fetch(
-    path,
-    data === undefined
-      ? {}
-      : {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(data),
-        },
-  );
-  const result = await r.json();
-  if (!r.ok) throw Error(result.error || `Request failed (${r.status})`);
-  return result;
+const sessionId = new URLSearchParams(location.hash.slice(1)).get("session");
+async function apiFetch(path, data) {
+  const headers = {};
+  if (sessionId && path !== "/api/sessions") headers["X-CQ-Session"] = sessionId;
+  const options = { headers };
+  if (data !== undefined) {
+    options.method = "POST";
+    headers["Content-Type"] = "application/json";
+    options.body = JSON.stringify(data);
+  }
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    const result = await response.json();
+    throw Error(result.error || `Request failed (${response.status})`);
+  }
+  return response;
 }
+async function request(path, data) {
+  return (await apiFetch(path, data)).json();
+}
+function openSession(id) {
+  if (!/^[a-f0-9]{32}$/.test(id)) throw Error("Enter a valid session ID.");
+  const hash = "#session=" + id;
+  if (location.hash === hash) location.reload();
+  else location.hash = hash;
+}
+window.addEventListener("hashchange", () => location.reload());
 let toastTimer;
 function toast(text) {
   $("toast").textContent = text;
@@ -92,9 +104,9 @@ function nav() {
       )
       .join("")}</nav>
     <div class="side-studies"><div class="navlabel">Studies</div>${w.studies.map((x) => `<button class="study-link ${x.id === s.id ? "current" : ""}" data-act="study" data-id="${x.id}"><span class="dot"></span>${esc(x.title)}</button>`).join("")}${button("New study", "new", "plus", "side-new")}</div>
-    <div class="side-foot"><div class="monogram">R</div><div><strong>Researcher</strong><small>Personal workspace</small></div></div>`;
+    <div class="side-foot"><div class="monogram">R</div><div><strong>Researcher</strong><small>Session ${esc(sessionId.slice(0, 8))}</small></div></div>`;
   $("topbar").innerHTML =
-    `<div class="crumb">${button("", "menu", "menu", "iconbtn mobile-menu", 'aria-label="Toggle navigation"')}${icon("folder")} Workspace ${icon("chev")} <strong>${labels[state.view]}</strong></div><div class="top-actions"><span class="model-state"><span class="dot active"></span>${w.ready ? "Model configured" : "Model offline"}</span>${button("Export", "export", "down", "smallbtn")}</div>`;
+    `<div class="crumb">${button("", "menu", "menu", "iconbtn mobile-menu", 'aria-label="Toggle navigation"')}${icon("folder")} Workspace ${icon("chev")} <strong>${labels[state.view]}</strong></div><div class="top-actions"><span class="model-state"><span class="dot active"></span>${w.ready ? "Model configured" : "Model offline"}</span>${button("Session", "session", null, "smallbtn")}${button("Export", "export", "down", "smallbtn")}</div>`;
 }
 function hero() {
   const s = state.study;
@@ -269,7 +281,7 @@ async function choose(id) {
   state.study = study;
   state.view = "desk";
   state.draft = "";
-  localStorage.setItem("cq-study", id);
+  sessionStorage.setItem("cq-study-" + sessionId, id);
   render();
 }
 async function sendChat(message) {
@@ -359,6 +371,33 @@ async function clickAction(el) {
     id = el.dataset.id,
     idx = Number(el.dataset.index);
   if (act === "close") return $("modal").close();
+  if (act === "new-session") {
+    el.disabled = true;
+    try {
+      const created = await request("/api/sessions", {});
+      openSession(created.id);
+    } finally {
+      el.disabled = false;
+    }
+    return;
+  }
+  if (act === "session") {
+    return dialog("Your session", `<p>Anyone with the ID or link can open and edit this workspace.</p><h3>Session ID</h3><p class="session-id"><code>${esc(sessionId)}</code></p><div class="row wrap">${button("Copy session link", "copy-session", null, "button primary")}${button("New session", "new-session", "plus")}<a class="button" href="/">Open another session</a></div>`);
+  }
+  if (act === "copy-session") {
+    await navigator.clipboard.writeText(location.href);
+    return toast("Session link copied.");
+  }
+  if (act === "download") {
+    const audit = el.dataset.format === "audit";
+    const response = await apiFetch(apiRoot() + (audit ? "/audit" : "/report"));
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await response.blob());
+    link.download = audit ? "contempqual-audit.json" : "contempqual-study.md";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    return;
+  }
   if (act === "menu") return $("sidebar").classList.toggle("open");
   if (act === "view" || act === "study") {
     $("modal").close();
@@ -390,7 +429,7 @@ async function clickAction(el) {
   if (act === "export")
     return dialog(
       "Export study",
-      `<p>Download the study report or the full audit record, including the corpus, prompts, model responses, and researcher decisions.</p><div class="col"><a class="button" href="${apiRoot()}/report" download>Download Markdown report</a><a class="button" href="${apiRoot()}/audit" download>Download JSON audit record</a></div>`,
+      `<p>Download the study report or the full audit record, including the corpus, prompts, model responses, and researcher decisions.</p><div class="col">${button("Download Markdown report", "download", null, "button", 'data-format="report"')}${button("Download JSON audit record", "download", null, "button", 'data-format="audit"')}</div>`,
     );
   if (act === "add-source")
     return form(
@@ -486,6 +525,14 @@ document.addEventListener("click", (e) => {
 document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
+  if (f.id === "open-session") {
+    try {
+      openSession(f.elements.session.value.trim());
+    } catch (err) {
+      $("session-error").textContent = err.message;
+    }
+    return;
+  }
   if (f.id === "chat-form") {
     try {
       await sendChat($("chat-input").value);
@@ -526,14 +573,18 @@ document.addEventListener("submit", async (e) => {
   }
 });
 async function init() {
+  if (!location.hash) return;
+  if (!/^[a-f0-9]{32}$/.test(sessionId || "")) throw Error("Enter a valid session ID.");
   const [w, svg] = await Promise.all([
     request("/api/workspace"),
     fetch("/framework.svg").then((r) => r.text()),
   ]);
   state.workspace = w;
   state.figure = svg;
-  const last = localStorage.getItem("cq-study");
+  const last = sessionStorage.getItem("cq-study-" + sessionId);
   await choose(w.studies.some((s) => s.id === last) ? last : w.studies[0].id);
+  $("workspace").hidden = false;
+  $("session-home").hidden = true;
   setInterval(async () => {
     if (
       state.loading ||
@@ -555,5 +606,5 @@ async function init() {
   }, 1700);
 }
 init().catch((err) => {
-  $("page").textContent = "Could not open the workspace. " + err.message;
+  $("session-error").textContent = err.message;
 });
