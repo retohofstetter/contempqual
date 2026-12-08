@@ -24,7 +24,7 @@ llama-server -m /path/to/Qwen3-4B-Instruct-2507-Q4_K_M.gguf \
   -np 2 -c 32768 --jinja
 ```
 
-To use OpenAI instead, unset `CQ_MODEL_URL`, supply `OPENAI_API_KEY` in the server environment, and set `CQ_MODEL=gpt-4.1-mini`. Source texts, study context, and relevant handoffs go to the configured inference provider. With no provider configured, the workspace still supports reading the example, managing sources, and viewing the framework.
+To use OpenAI instead, unset `CQ_MODEL_URL`, supply `OPENAI_API_KEY` in the server environment, and set `CQ_MODEL=gpt-6-astra`. Source texts, study context, and relevant handoffs go to the configured inference provider. With no provider configured, the workspace still supports reading the example, managing sources, and viewing the framework.
 
 The server binds to loopback by default and stores study records in `.data/workspace.sqlite3`. Use `--db` to choose a different location. Run one application process per database. For shared hosting, place authentication and access controls in front of the application. The model and database are separate from the source distribution.
 
@@ -33,7 +33,7 @@ The server binds to loopback by default and stores study records in `.data/works
 The included Render Blueprint defines a single Python web service running Waitress, a persistent 1 GB disk for SQLite, and a generated workspace password. It selects the paid 512 MB web service. Model inference runs at the configured provider.
 
 1. Push this project to the repository root. In the [Render Dashboard](https://dashboard.render.com/), choose **New → Blueprint**, connect the repository, and review the service and disk charges.
-2. Supply a valid `OPENAI_API_KEY` in Render's environment prompt. The default hosted model is `gpt-4.1-mini`. For a different provider, configure a reachable HTTPS `CQ_MODEL_URL`, model alias, and provider credential before deploying.
+2. Supply a valid `OPENAI_API_KEY` in Render's environment prompt. The default hosted model is `gpt-6-astra`. For a different provider, configure a reachable HTTPS `CQ_MODEL_URL`, model alias, and provider credential before deploying.
 3. Deploy. Render checks `/healthz`. Open the service's HTTPS URL and sign in with username `researcher` and the generated `CQ_WORKSPACE_PASSWORD` in the service's **Environment** settings.
 4. Open the fictional example and ask the orchestrator to commission the evidence planner. Completed agent outputs appear in the research journal. The database lives on the mounted disk across redeploys.
 

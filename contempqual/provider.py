@@ -13,7 +13,7 @@ class ModelError(Exception):
 class Model:
     def __init__(self):
         self.base = os.getenv("CQ_MODEL_URL", "https://api.openai.com/v1").rstrip("/")
-        self.name = os.getenv("CQ_MODEL", "gpt-4.1-mini")
+        self.name = os.getenv("CQ_MODEL", "gpt-6-astra")
         self.key = (
             os.getenv("OPENAI_API_KEY")
             if self.base == "https://api.openai.com/v1"
@@ -27,13 +27,16 @@ class Model:
         payload = {
             "model": self.name,
             "messages": messages,
-            "temperature": 0.2,
-            "max_tokens": limit,
             "response_format": {
                 "type": "json_schema",
                 "json_schema": {"name": name, "strict": True, "schema": schema},
             },
         }
+        if self.name == "gpt-6-astra":
+            # The completion limit includes both reasoning tokens and the JSON answer.
+            payload.update(reasoning_effort="low", max_completion_tokens=limit + 3072)
+        else:
+            payload.update(temperature=0.2, max_tokens=limit)
         headers = {"Content-Type": "application/json"}
         if self.key:
             headers["Authorization"] = "Bearer " + self.key

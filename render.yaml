@@ -14,7 +14,7 @@ services:
       - key: CQ_DB
         value: /var/data/contempqual/workspace.sqlite3
       - key: CQ_MODEL
-        value: gpt-4.1-mini
+        value: gpt-6-astra
       - key: CQ_WORKSPACE_PASSWORD
         generateValue: true
       - key: OPENAI_API_KEY
