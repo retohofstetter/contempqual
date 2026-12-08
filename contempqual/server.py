@@ -12,7 +12,7 @@ from wsgiref.simple_server import make_server
 from .agents import FRAMEWORK, TEAM
 from .engine import Conflict, Engine, run_by_id
 from .provider import Model, ModelError
-from .store import Sessions, add_source, event, new_study
+from .store import CORPUS_LIMIT, SOURCE_LIMIT, Sessions, add_source, event, new_study
 
 STATIC = Path(__file__).parent / "static"
 KINDS = [
@@ -26,7 +26,6 @@ KINDS = [
     "Other",
 ]
 PROVENANCE = ["Empirical material", "Researcher memo", "Fictional example"]
-CORPUS_LIMIT = 18000
 
 
 def field(data, key, limit, required=True):
@@ -62,6 +61,8 @@ def report(s):
     lines += ["## Source register", ""]
     for src in s["sources"]:
         lines += [f"- {src['id']} · {src['title']} ({src['kind']}, {src['provenance']}). {src['context']}"]
+        if src.get("url"):
+            lines.append("  " + src["url"])
     for r in s["runs"]:
         lines += [
             "",
@@ -205,6 +206,9 @@ class StudyAPI:
             raise KeyError("Unknown endpoint.")
         if len(path) == 2:
             doc = new_study(field(data, "title", 140), field(data, "question", 2000))
+            material = field(data, "material", CORPUS_LIMIT, False)
+            if material:
+                add_source(doc, "Initial study material", "Document", "Supplied at study creation", material, "Empirical material")
             store.create(doc)
             engine.begin_topic(doc["id"])
             return summary(doc)
@@ -235,7 +239,7 @@ class StudyAPI:
             with store.edit(sid) as s:
                 if (
                     sum(len(x["text"]) for x in s["sources"]) + len(body) > CORPUS_LIMIT
-                    or len(s["sources"]) >= 24
+                    or len(s["sources"]) >= SOURCE_LIMIT
                 ):
                     raise ValueError(
                         "A study supports up to 24 sources and 18,000 characters of source text."

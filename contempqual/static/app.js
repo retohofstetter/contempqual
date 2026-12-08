@@ -112,11 +112,16 @@ function hero() {
   const s = state.study;
   return `<section class="hero"><div class="hero-content"><div class="hero-labels"><span class="eyebrow">Active study</span>${s.demo ? '<span class="tag">Fictional example</span>' : ""}${s.parent ? '<span class="tag">Follow-up study</span>' : ""}</div><h2>${esc(s.title)}</h2><p>${esc(s.question)}</p><div class="hero-meta"><span>${icon("sources")} ${s.sources.length} sources</span><span>${icon("team")} ${state.workspace.agents.length} specialists</span></div></div>${s.demo ? '<div class="hero-art" role="img" aria-label="Engraved illustration of a grocery basket"></div>' : ""}</section>`;
 }
+function originalLink(source) {
+  if (!source?.url || !/^https?:\/\//i.test(source.url)) return "";
+  const host = new URL(source.url).hostname;
+  return `<a class="web-source" href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(host)}</a>`;
+}
 function evidence(citations) {
   return (citations || [])
     .map(
       (c) =>
-        `<button class="cite" data-act="quote" data-id="${esc(c.source_id)}" data-quote="${esc(c.quote)}"><b>${esc(c.source_id)}</b> “${esc(c.quote)}”</button>`,
+        `<button class="cite" data-act="quote" data-id="${esc(c.source_id)}" data-quote="${esc(c.quote)}"><b>${esc(c.source_id)}</b> “${esc(c.quote)}”</button> ${originalLink(state.study.sources.find((s) => s.id === c.source_id))}`,
     )
     .join("");
 }
@@ -134,7 +139,6 @@ function chatPanel() {
     w = state.workspace;
   const run = latest();
   const startingTopic = run?.topic_start && run.status === "running";
-  const needsSource = run?.topic_start && run.status === "complete" && !s.sources.length;
   const history = s.messages
     .map(
       (m) =>
@@ -164,13 +168,13 @@ function chatPanel() {
     ${s.chat_busy ? '<div class="working">The orchestrator is reading your message…</div>' : ""}${
       latest()?.status === "running"
         ? `<div class="working">${icon("clock")} ${esc(
-            startingTopic ? "Preparing a fieldwork plan for " + s.title : latest()
+            run.needs_web_sources ? "Finding public sources for " + s.title : run
               .active.map((k) => agent(k).name)
               .join(" · ") || "Preparing handoff",
           )} ${runButton(latest().id)}</div>`
         : ""
     }</div>
-    <div class="chat-foot">${needsSource ? button("Add first source", "add-source", "plus", "chip") : ""}${!history && !startingTopic ? `<div class="chips">${prompts.map(([lab, q]) => button(lab, "prompt", null, "chip", `data-prompt="${esc(q)}"`)).join("")}</div>` : ""}<form id="chat-form" class="composer"><label class="sr-only" for="chat-input">Message the orchestrator</label><textarea id="chat-input" placeholder="Message the orchestrator…" rows="2" maxlength="2000" required>${esc(state.draft)}</textarea><button class="send" aria-label="Send message" ${s.chat_busy || !w.ready ? "disabled" : ""}>${icon("send")}</button></form>${!w.ready ? '<p class="micro muted">Configure a model in the server environment to use chat.</p>' : ""}</div></section>`;
+    <div class="chat-foot">${!history && !startingTopic ? `<div class="chips">${prompts.map(([lab, q]) => button(lab, "prompt", null, "chip", `data-prompt="${esc(q)}"`)).join("")}</div>` : ""}<form id="chat-form" class="composer"><label class="sr-only" for="chat-input">Message the orchestrator</label><textarea id="chat-input" placeholder="Message the orchestrator…" rows="2" maxlength="2000" required>${esc(state.draft)}</textarea><button class="send" aria-label="Send message" ${s.chat_busy || !w.ready ? "disabled" : ""}>${icon("send")}</button></form>${!w.ready ? '<p class="micro muted">Configure a model in the server environment to use chat.</p>' : ""}</div></section>`;
 }
 function agentStatus(id) {
   const r = latest();
@@ -314,7 +318,7 @@ function showSource(id, quote = "") {
         esc(s.text.slice(start + quote.length));
   dialog(
     s.title,
-    `<div class="row wrap"><span class="tag">${esc(s.id)} · ${esc(s.kind)}</span><span class="tag">${esc(s.provenance)}</span></div><p class="muted">${esc(s.context)}</p><div class="source-body">${passage}</div>`,
+    `<div class="row wrap"><span class="tag">${esc(s.id)} · ${esc(s.kind)}</span><span class="tag">${esc(s.provenance)}</span></div><p class="muted">${esc(s.context)} ${originalLink(s)}</p><div class="source-body">${passage}</div>`,
   );
 }
 function showAgent(id) {
@@ -417,7 +421,9 @@ async function clickAction(el) {
     return form(
       "New study",
       input("Study title", "title", 140) +
-        area("Phenomenon or research question", "question", 2000),
+        area("Phenomenon or research question", "question", 2000) +
+        area("Your interview, observation or other source (optional)", "material", 18000, "", false) +
+        '<p class="micro muted">Analysis starts when you create the study. Leave the source blank to find public web material.</p>',
       "Create study",
       "new",
     );

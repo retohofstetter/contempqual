@@ -5,6 +5,9 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
+CORPUS_LIMIT = 18000
+SOURCE_LIMIT = 24
+
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -66,7 +69,7 @@ def example():
     return s
 
 
-def add_source(s, title, kind, origin, body, provenance):
+def add_source(s, title, kind, origin, body, provenance, *, url=None):
     source = {
         "id": f"S{len(s['sources']) + 1:02d}",
         "title": title,
@@ -76,8 +79,10 @@ def add_source(s, title, kind, origin, body, provenance):
         "provenance": provenance,
         "added": now(),
     }
+    if url:
+        source["url"] = url
     s["sources"].append(source)
-    event(s, "Researcher", "Added " + source["id"] + " · " + title)
+    event(s, "Orchestrator" if url else "Researcher", "Added " + source["id"] + " · " + title)
     return source
 
 

@@ -8,7 +8,8 @@ from unittest.mock import patch
 from contempqual.agents import BY_ID, FRAMEWORK, check_evidence
 from contempqual.engine import Conflict, Engine
 from contempqual.server import public_study, report
-from contempqual.store import Sessions, new_study
+from contempqual.provider import ModelError
+from contempqual.store import Sessions, add_source, new_study
 
 
 class RecordedModel:
@@ -61,24 +62,36 @@ class ResearchTests(unittest.TestCase):
         mapped = [role for principle in FRAMEWORK for role in principle["roles"]]
         self.assertCountEqual(mapped, BY_ID.keys())
 
-    def test_opening_topic_concurrently_delivers_one_plan_in_chat(self):
+    @patch("contempqual.engine.discover")
+    def test_opening_topic_concurrently_collects_and_analyzes_once(self, discover):
         topic = new_study("Brand tattoos", "Why choose a brand tattoo?")
+        page = {"title": "An interview", "url": "https://example.com/interview", "text": "This one reminds me of my hometown."}
+        discover.return_value = [page]
         self.store.create(topic)
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(self.engine.begin_topic, [topic["id"], topic["id"]]))
         self.engine.begin_topic(self.sid)  # The fictional example stays idle.
-        self.assertEqual(len(self.model.calls), 1)
-        role, inputs = self.model.calls[0]
-        self.assertEqual(role, "curator")
+        discover.assert_called_once_with(self.model, topic["title"], topic["question"])
+        self.assertCountEqual([name for name, _ in self.model.calls], ["scout", "comparator", "coder", "theorist"])
+        inputs = dict(self.model.calls)["theorist"]
         self.assertEqual(inputs["question"], topic["question"])
         self.assertEqual(inputs["study_title"], topic["title"])
-        self.assertEqual(inputs["sources"], [])
         study = self.store.get(topic["id"])
+        src, = study["sources"]
+        self.assertEqual(inputs["sources"], [src])
+        self.assertEqual({k:src[k] for k in page}, page)
+        self.assertTrue(src["added"])
+        self.assertEqual(src["provenance"], "Public web excerpt")
+        self.assertIn(page["url"], report(study))
+        other = self.store.sessions.create()
+        with self.assertRaises(KeyError):
+            other.get(topic["id"])
         self.assertEqual(len(study["runs"]), 1)
         run = study["runs"][0]
         self.assertEqual(run["status"], "complete")
-        item = run["outputs"]["curator"]["result"]["items"][0]
-        self.assertIn(item["sampling"], study["messages"][0]["text"])
+        item = run["outputs"]["theorist"]["result"]["items"][0]
+        self.assertIn(item[BY_ID["theorist"].body], study["messages"][0]["text"])
+        self.assertEqual(item["evidence"], study["messages"][0]["evidence"])
         self.assertEqual(study["messages"][0]["run"], run["id"])
 
     def test_chat_handoffs_review_and_export(self):
@@ -123,8 +136,18 @@ class ResearchTests(unittest.TestCase):
         r = self.store.get(s["id"])["runs"][0]
         self.assertEqual(r["status"], "complete")
         self.assertEqual(list(r["outputs"]), ["curator"])
-        with self.assertRaises(ValueError):
-            self.engine.start(s["id"], "coder")
+        with patch("contempqual.engine.discover", side_effect=ModelError("No verified public pages")) as search:
+            rid = self.engine.start(s["id"], "coder")
+            r = self.store.get(s["id"])["runs"][-1]
+            self.assertEqual(r["status"], "failed")
+            self.assertIn("No verified", r["error"])
+            with self.store.edit(s["id"]) as study:
+                add_source(study, "Interview", "Interview", "", "I choose this brand.", "Empirical material")
+            self.engine.retry(s["id"], rid)
+            search.assert_called_once()
+            r = self.store.get(s["id"])["runs"][-1]
+            self.assertEqual(r["status"], "complete")
+            self.assertEqual(r["sources"][0]["text"], "I choose this brand.")
 
     def test_source_id_and_exact_quote_are_both_required(self):
         sources = [{"id": "S01", "text": "A real passage"}]

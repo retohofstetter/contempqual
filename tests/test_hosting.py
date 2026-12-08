@@ -81,6 +81,22 @@ class HostedWorkspaceTests(unittest.TestCase):
                 self.assertEqual(study["runs"][0]["status"], "running")
             self.assertEqual(dispatch.call_count, 2)
 
+    def test_create_with_interview_commissions_analysis_without_discovery(self):
+        session = self.session()
+        self.app.model.ready = True
+        with patch("contempqual.engine.background"):
+            status, doc = self.request("/api/studies", {
+                "title": "Coffee", "question": "Why choose the brand?", "material": "It reminds me of home.",
+            }, session)
+        self.assertEqual(status, 200)
+        study = self.request("/api/studies/" + doc["id"], session=session)[1]
+        source, = study["sources"]
+        run, = study["runs"]
+        self.assertEqual(source["provenance"], "Empirical material")
+        self.assertEqual(source["text"], "It reminds me of home.")
+        self.assertEqual(run["source_ids"], [source["id"]])
+        self.assertFalse(run["needs_web_sources"])
+
     def test_legacy_database_migration_is_private_and_idempotent(self):
         self.db = self.db.with_name("legacy.sqlite3")
         legacy = example()
