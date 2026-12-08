@@ -3,6 +3,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from contempqual.server import create_app
@@ -15,6 +16,7 @@ class HostedWorkspaceTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.db = Path(temp.name) / "workspace.sqlite3"
         self.app = create_app(str(self.db))
+        self.app.model.ready = False
 
     def request(self, path, data=None, session=""):
         body = json.dumps(data).encode() if data is not None else b""
@@ -61,6 +63,23 @@ class HostedWorkspaceTests(unittest.TestCase):
         self.app = create_app(str(self.db))
         _, saved = self.request("/api/studies/" + new["id"], session=session)
         self.assertEqual(saved["question"], "What changed?")
+
+    def test_new_and_preexisting_topics_start_on_create_or_open(self):
+        session = self.session()
+        path = "/api/studies"
+        topic = {"title": "Brand tattoos", "question": "Why choose a brand tattoo?"}
+        _, old = self.request(path, topic, session)
+        self.app.model.ready = True
+        with patch("contempqual.engine.background") as dispatch:
+            _, new = self.request(path, topic, session)
+            self.assertEqual(dispatch.call_count, 1)
+            for doc in (new, old, old):
+                status, study = self.request(path + "/" + doc["id"] + "/open", {}, session)
+                self.assertEqual(status, 200)
+                self.assertEqual(len(study["runs"]), 1)
+                self.assertTrue(study["runs"][0]["topic_start"])
+                self.assertEqual(study["runs"][0]["status"], "running")
+            self.assertEqual(dispatch.call_count, 2)
 
     def test_legacy_database_migration_is_private_and_idempotent(self):
         self.db = self.db.with_name("legacy.sqlite3")

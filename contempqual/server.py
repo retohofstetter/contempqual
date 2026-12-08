@@ -206,10 +206,14 @@ class StudyAPI:
         if len(path) == 2:
             doc = new_study(field(data, "title", 140), field(data, "question", 2000))
             store.create(doc)
+            engine.begin_topic(doc["id"])
             return summary(doc)
         if len(path) < 4:
             raise KeyError("Unknown endpoint.")
         sid, operation = path[2], path[3:]
+        if operation == ["open"]:
+            engine.begin_topic(sid)
+            return public_study(store.get(sid))
         if operation == ["question"]:
             question = field(data, "question", 2000)
             reason = field(data, "reason", 1500)

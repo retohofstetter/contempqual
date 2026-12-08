@@ -61,6 +61,26 @@ class ResearchTests(unittest.TestCase):
         mapped = [role for principle in FRAMEWORK for role in principle["roles"]]
         self.assertCountEqual(mapped, BY_ID.keys())
 
+    def test_opening_topic_concurrently_delivers_one_plan_in_chat(self):
+        topic = new_study("Brand tattoos", "Why choose a brand tattoo?")
+        self.store.create(topic)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(self.engine.begin_topic, [topic["id"], topic["id"]]))
+        self.engine.begin_topic(self.sid)  # The fictional example stays idle.
+        self.assertEqual(len(self.model.calls), 1)
+        role, inputs = self.model.calls[0]
+        self.assertEqual(role, "curator")
+        self.assertEqual(inputs["question"], topic["question"])
+        self.assertEqual(inputs["study_title"], topic["title"])
+        self.assertEqual(inputs["sources"], [])
+        study = self.store.get(topic["id"])
+        self.assertEqual(len(study["runs"]), 1)
+        run = study["runs"][0]
+        self.assertEqual(run["status"], "complete")
+        item = run["outputs"]["curator"]["result"]["items"][0]
+        self.assertIn(item["sampling"], study["messages"][0]["text"])
+        self.assertEqual(study["messages"][0]["run"], run["id"])
+
     def test_chat_handoffs_review_and_export(self):
         self.engine.chat(self.sid, "Run the full team on the study.")
         s = self.store.get(self.sid)

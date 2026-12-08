@@ -55,7 +55,7 @@ The website’s interactive figure maps the five recommendations in *Contemporar
 
 ## Working on a study
 
-1. Open the fictional study or create a new one with a phenomenon or question.
+1. Open the fictional study or create a new one with a phenomenon or question. With a model connected, the evidence planner starts from the new topic immediately and posts a first fieldwork plan in the conversation. Opening a previously untouched topic starts the same process once.
 2. Ask the orchestrator to commission an evidence plan. Add text from interviews, observations, diaries, transcripts, or other sources in the source library. Record the source context and provenance. Each study currently supports 24 text sources and 18,000 source characters in total. Audio, images, and video can be represented by researcher-supplied transcripts or descriptions.
 3. Request a single specialist or the full team. For example, ask “Compare the interview and diary for points of disagreement” or “Run the full team and focus on safety-related purchases.” The orchestrator selects an action based on the conversation. The coordinator runs any required upstream specialists and records each handoff.
 4. Inspect the run. Every empirical output must include an exact quote from its named source. Selecting a quote opens its original context. Mechanical matching establishes that the passage exists. The researcher evaluates whether it supports the interpretation.

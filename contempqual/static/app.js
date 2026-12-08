@@ -132,6 +132,9 @@ function runButton(rid) {
 function chatPanel() {
   const s = state.study,
     w = state.workspace;
+  const run = latest();
+  const startingTopic = run?.topic_start && run.status === "running";
+  const needsSource = run?.topic_start && run.status === "complete" && !s.sources.length;
   const history = s.messages
     .map(
       (m) =>
@@ -157,17 +160,17 @@ function chatPanel() {
         ],
       ];
   return `<section class="panel chatpanel"><div class="panel-head"><div class="inline"><span class="orb">${icon("orchestrator")}</span><div><h2>Orchestrator</h2><p>Research coordination</p></div></div><span class="tag">${s.chat_busy ? "Responding" : "Chat"}</span></div><div class="conversation" id="conversation" role="log" aria-label="Study conversation">
-    ${history || `<div class="welcome"><strong>Where would you like to begin?</strong><p>${s.sources.length ? "We can explore a puzzle in your sources, compare cases, or commission the full team. What would you like to investigate?" : "Tell me about the phenomenon you want to investigate. We can frame the question and ask the evidence planner where to look first."}</p></div>`}
+    ${history || (startingTopic ? "" : `<div class="welcome"><strong>Where would you like to begin?</strong><p>${s.sources.length ? "We can explore a puzzle in your sources, compare cases, or commission the full team. What would you like to investigate?" : "Tell me about the phenomenon you want to investigate. We can frame the question and ask the evidence planner where to look first."}</p></div>`)}
     ${s.chat_busy ? '<div class="working">The orchestrator is reading your message…</div>' : ""}${
       latest()?.status === "running"
         ? `<div class="working">${icon("clock")} ${esc(
-            latest()
+            startingTopic ? "Preparing a fieldwork plan for " + s.title : latest()
               .active.map((k) => agent(k).name)
               .join(" · ") || "Preparing handoff",
           )} ${runButton(latest().id)}</div>`
         : ""
     }</div>
-    <div class="chat-foot">${!history ? `<div class="chips">${prompts.map(([lab, q]) => button(lab, "prompt", null, "chip", `data-prompt="${esc(q)}"`)).join("")}</div>` : ""}<form id="chat-form" class="composer"><label class="sr-only" for="chat-input">Message the orchestrator</label><textarea id="chat-input" placeholder="Message the orchestrator…" rows="2" maxlength="2000" required>${esc(state.draft)}</textarea><button class="send" aria-label="Send message" ${s.chat_busy || !w.ready ? "disabled" : ""}>${icon("send")}</button></form>${!w.ready ? '<p class="micro muted">Configure a model in the server environment to use chat.</p>' : ""}</div></section>`;
+    <div class="chat-foot">${needsSource ? button("Add first source", "add-source", "plus", "chip") : ""}${!history && !startingTopic ? `<div class="chips">${prompts.map(([lab, q]) => button(lab, "prompt", null, "chip", `data-prompt="${esc(q)}"`)).join("")}</div>` : ""}<form id="chat-form" class="composer"><label class="sr-only" for="chat-input">Message the orchestrator</label><textarea id="chat-input" placeholder="Message the orchestrator…" rows="2" maxlength="2000" required>${esc(state.draft)}</textarea><button class="send" aria-label="Send message" ${s.chat_busy || !w.ready ? "disabled" : ""}>${icon("send")}</button></form>${!w.ready ? '<p class="micro muted">Configure a model in the server environment to use chat.</p>' : ""}</div></section>`;
 }
 function agentStatus(id) {
   const r = latest();
@@ -277,7 +280,7 @@ async function refresh() {
   render();
 }
 async function choose(id) {
-  const study = await request("/api/studies/" + id);
+  const study = await request("/api/studies/" + id + "/open", {});
   state.study = study;
   state.view = "desk";
   state.draft = "";
