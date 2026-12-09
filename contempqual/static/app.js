@@ -34,9 +34,7 @@ const stamp = (at) =>
     hour: "2-digit",
     minute: "2-digit",
   });
-const hourglassAsset = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "/hourglass.png" : "/hourglass.gif";
-const hourglass = () => `<img src="${hourglassAsset()}" width="24" height="24" alt="">`;
-const badge = (id) => `<span class="avatar">${agentStatus(id) === "Working" ? hourglass() : icon(id)}</span>`;
+const badge = (id) => `<span class="avatar">${icon(id)}</span>`;
 const apiRoot = () => "/api/studies/" + state.study.id;
 const sessionId = new URLSearchParams(location.hash.slice(1)).get("session");
 const validSessionId = /^[a-f0-9]{32}$/;
@@ -215,7 +213,7 @@ function chatPanel() {
     )
     .join("");
   const steps = nextStepButtons(s, run);
-  return `<section class="panel chatpanel"><div class="panel-head"><div class="inline"><span class="orb">${coordinating ? hourglass() : icon("orchestrator")}</span><div><h2>Orchestrator</h2><p>Research coordination</p></div></div><span class="tag">${s.chat_busy ? "Responding" : coordinating ? "Working" : "Chat"}</span></div><div class="conversation" id="conversation" role="log" aria-label="Study conversation">
+  return `<section class="panel chatpanel"><div class="panel-head${coordinating ? " active-box" : ""}"><div class="inline"><span class="orb">${icon("orchestrator")}</span><div><h2>Orchestrator</h2><p>Research coordination</p></div></div><span class="tag">${s.chat_busy ? "Responding" : coordinating ? "Working" : "Chat"}</span></div><div class="conversation" id="conversation" role="log" aria-label="Study conversation">
     ${history || (startingTopic ? "" : `<div class="welcome"><strong>Where would you like to begin?</strong><p>${s.sources.length ? "We can explore a puzzle in your sources, compare cases, or commission the full team. What would you like to investigate?" : "Tell me about the phenomenon you want to investigate. We can frame the question and ask the evidence planner where to look first."}</p></div>`)}
     ${s.chat_busy ? '<div class="working">The orchestrator is reading your message…</div>' : ""}${
       latest()?.status === "running"
@@ -239,7 +237,7 @@ function agentStatus(id) {
 }
 function teamPanel() {
   const order = state.workspace.framework.flatMap((f) => f.roles);
-  return `<section class="panel"><div class="panel-head"><h2>Specialist agents</h2><span class="count">${order.length}</span></div><div class="agent-list">${order.map((id) => `<button class="agent-row" data-act="agent" data-id="${id}">${badge(id)}<span><strong>${agent(id).name}</strong><small>${agentStatus(id)}</small></span>${icon("chev")}</button>`).join("")}</div></section>`;
+  return `<section class="panel"><div class="panel-head"><h2>Specialist agents</h2><span class="count">${order.length}</span></div><div class="agent-list">${order.map((id) => `<button class="agent-row" data-act="agent" data-id="${id}">${badge(id)}<span><strong>${agent(id).name}</strong><small></small></span>${icon("chev")}</button>`).join("")}</div></section>`;
 }
 function figure(compact = false) {
   const credit = compact ? "" : "<p>ContempQual’s agent mapping for the five recommendations in <em>Contemporary Qualitative Consumer Research: A Forward-Looking Agenda</em>.</p>";
@@ -253,9 +251,8 @@ function showActivity() {
   if (!working && !state.study.chat_busy) return;
   const status = working ? (run.needs_web_sources ? "Finding web sources" : "Coordinating analysis") : "Reading your message";
   diagram.querySelector(".coordination-status").textContent = status.toUpperCase();
-  diagram.querySelector(".orchestrator-node").classList.add("coordinating");
   if (orchestratorWorking(run)) {
-    addDiagramHourglass(diagram.querySelector(".orchestrator-node").parentNode, 312, 221);
+    diagram.querySelector(".orchestrator-node").classList.add("coordinating");
   }
   const transfers = [];
   const sending = new Set();
@@ -287,23 +284,16 @@ function showActivity() {
       path.setAttribute("marker-end", "url(#flow-arrow)");
     }
   }
-  for (const pillar of diagram.querySelectorAll(".working-pillar")) {
-    const circle = pillar.querySelector("circle");
-    addDiagramHourglass(pillar, circle.cx.baseVal.value - 14, circle.cy.baseVal.value - 14);
-  }
   const summary = diagram.querySelector(".flow-summary");
   summary.textContent = transfers.length ? transfers.join("\n") : (working && run.needs_web_sources ? "Orchestrator → Public web search" : status);
   summary.hidden = false;
 }
-function addDiagramHourglass(group, x, y) {
-  const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
-  image.setAttribute("href", hourglassAsset());
-  image.setAttribute("x", x);
-  image.setAttribute("y", y);
-  image.setAttribute("width", 28);
-  image.setAttribute("height", 28);
-  image.setAttribute("aria-hidden", "true");
-  group.append(image);
+function updateAgentBoxes(root) {
+  for (const box of root.querySelectorAll(".agent-row, .team-card")) {
+    const status = agentStatus(box.dataset.id);
+    box.classList.toggle("active-box", status === "Working");
+    box.querySelector("small").textContent = status;
+  }
 }
 function sessionPicker(sessions) {
   const rows = sessions.map(({id, name, local}) => `<a class="session-row" href="#session=${esc(id)}"><strong>${esc(name)}</strong><span>${local ? "Saved in this browser · " : ""}${id === sessionId ? "Current" : "Join"} ${icon("chev")}</span></a>`);
@@ -324,7 +314,7 @@ function sourceCard(src) {
 }
 function agentCard(id) {
   const a = agent(id);
-  return `<button class="team-card" data-act="agent" data-id="${id}">${badge(id)}<h3>${a.name}</h3><p>${a.task}</p><small>${agentStatus(id)}</small></button>`;
+  return `<button class="team-card" data-act="agent" data-id="${id}">${badge(id)}<h3>${a.name}</h3><p>${a.task}</p><small></small></button>`;
 }
 const statuses = {
   running: "Running",
@@ -396,6 +386,7 @@ function render() {
   $("page").innerHTML =
     `<div class="page-head"><h1>${labels[state.view]}</h1>${headAction}</div>${content}`;
   showActivity();
+  updateAgentBoxes(document);
   if ($("conversation"))
     $("conversation").scrollTop = stick
       ? $("conversation").scrollHeight
@@ -495,6 +486,7 @@ function openPillar(i) {
     f.title,
     `<p>${esc(f.purpose)}</p><div class="col">${f.roles.map(agentCard).join("")}</div>`,
   );
+  updateAgentBoxes($("dialog-body"));
 }
 function showReview(id) {
   const r = state.study.runs.find((x) => x.id === id);
