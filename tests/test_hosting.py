@@ -7,7 +7,7 @@ from unittest.mock import patch
 from pathlib import Path
 
 from contempqual.server import create_app
-from contempqual.store import example
+from contempqual.store import new_study
 
 
 class HostedWorkspaceTests(unittest.TestCase):
@@ -44,10 +44,10 @@ class HostedWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.request("/healthz")[0], 200)
         a, b = self.session(), self.session()
         self.assertNotEqual(a, b)
-        workspace = self.request("/api/workspace", session=a)[1]
-        sid = workspace["studies"][0]["id"]
+        self.assertEqual(self.request("/api/workspace", session=a)[1]["studies"], [])
+        sid = self.request("/api/studies", {"title": "Coffee", "question": "Why choose it?"}, a)[1]["id"]
         path = "/api/studies/" + sid
-        self.assertTrue(self.request(path, session=a)[1]["demo"])
+        self.assertEqual(self.request(path, session=a)[1]["title"], "Coffee")
         self.assertNotIn(sid, [s["id"] for s in self.request("/api/workspace", session=b)[1]["studies"]])
         for other in ("", "unknown", b):
             for suffix in ("", "/audit", "/report"):
@@ -63,6 +63,16 @@ class HostedWorkspaceTests(unittest.TestCase):
         self.app = create_app(str(self.db))
         _, saved = self.request("/api/studies/" + new["id"], session=session)
         self.assertEqual(saved["question"], "What changed?")
+
+    def test_public_directory_lists_named_empty_sessions_and_survives_restart(self):
+        self.assertEqual(self.request("/api/workspace")[1]["studies"], [])
+        self.assertEqual(self.request("/api/sessions")[1], [])
+        _, session = self.request("/api/sessions", {"name": "Brand tattoos"})
+        self.app = create_app(str(self.db))
+        self.assertEqual(self.request("/api/sessions")[1], [{"id": session["id"], "name": "Brand tattoos"}])
+        workspace = self.request("/api/workspace", session=session["id"])[1]
+        self.assertEqual(workspace["studies"], [])
+        self.assertEqual(workspace["session_name"], "Brand tattoos")
 
     def test_new_and_preexisting_topics_start_on_create_or_open(self):
         session = self.session()
@@ -99,14 +109,22 @@ class HostedWorkspaceTests(unittest.TestCase):
 
     def test_legacy_database_migration_is_private_and_idempotent(self):
         self.db = self.db.with_name("legacy.sqlite3")
-        legacy = example()
+        legacy = new_study("Research in progress", "How do people choose?")
+        demo = new_study("The delegated grocery shop", "Example?", demo=True)
         with sqlite3.connect(self.db) as conn:
             conn.execute("CREATE TABLE studies (id TEXT PRIMARY KEY, doc TEXT NOT NULL)")
             conn.execute("INSERT INTO studies VALUES (?, ?)", (legacy["id"], json.dumps(legacy)))
+            conn.execute("INSERT INTO studies VALUES (?, ?)", (demo["id"], json.dumps(demo)))
         self.app = create_app(str(self.db))
         with sqlite3.connect(self.db) as conn:
             legacy_session = conn.execute("SELECT session_id FROM studies").fetchone()[0]
         path = "/api/studies/" + legacy["id"]
+        self.assertEqual(self.request("/api/sessions")[1], [])
         self.assertEqual(self.request(path, session=self.session())[0], 404)
         self.app = create_app(str(self.db))
         self.assertEqual(self.request(path, session=legacy_session)[1]["sources"], legacy["sources"])
+        docs = self.request("/api/workspace", session=legacy_session)[1]["studies"]
+        self.assertEqual([s["id"] for s in docs], [legacy["id"]])
+        self.assertEqual(self.request("/api/studies/" + demo["id"], session=legacy_session)[0], 404)
+        self.request("/api/sessions/publish", {"name": "Our project"}, legacy_session)
+        self.assertIn({"id": legacy_session, "name": "Our project"}, self.request("/api/sessions")[1])

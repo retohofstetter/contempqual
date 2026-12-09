@@ -178,6 +178,8 @@ button {
   z-index: 5;
 }
 .brand {
+  color: inherit;
+  text-decoration: none;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -392,13 +394,6 @@ main {
 }
 .hero-meta .icon {
   width: 14px;
-}
-.hero-art {
-  width: 29%;
-  min-width: 180px;
-  background: url(/fieldwork.webp) center/cover;
-  mix-blend-mode: multiply;
-  mask-image: linear-gradient(90deg, transparent, black 12%);
 }
 .desk-grid {
   display: grid;
@@ -881,9 +876,6 @@ mark {
 .hero {
   background: #f1f1f1;
 }
-.hero-art {
-  mix-blend-mode: multiply;
-}
 .brand {
   font-size: 26px;
   font-weight: 600;
@@ -939,17 +931,23 @@ mark {
   stroke: #292929;
   stroke-width: 2;
 }
-.mini-framework {
-  display: block;
-  width: 100%;
-  padding: 4px;
-  border: 1px solid #d9d9d9;
-  border-radius: 8px;
-  background: #f8f8f8;
+.framework-figure.compact { padding: 4px; }
+.compact .figure-scroll svg { min-width: 460px; }
+.framework-figure .flow-summary {
+  white-space: pre-line;
+  padding: 8px 12px;
+  color: #165d51;
+  border-top: 1px solid var(--line);
 }
-.mini-framework img {
-  width: 100%;
-  display: block;
+.working-agent { fill: #0d6858; font-weight: bold; text-decoration: underline; }
+.working-pillar > rect { stroke: #147362; stroke-width: 3; animation: agent-pulse 1.4s ease-in-out infinite alternate; }
+.coordinating { fill: #255b51; }
+.flow-out, .flow-in { stroke: #12685a; stroke-width: 3; stroke-dasharray: 6 5; animation: flow .75s linear infinite; }
+.flow-in { animation-direction: reverse; }
+@keyframes flow { to { stroke-dashoffset: -22; } }
+@keyframes agent-pulse { to { stroke-opacity: .5; } }
+@media (prefers-reduced-motion: reduce) {
+  .working-pillar > rect, .flow-out, .flow-in { animation: none; }
 }
 .framework-row {
   display: flex;
@@ -988,32 +986,15 @@ mark {
 .button {
   text-decoration: none;
 }
-.session-home {
-  margin: 0;
-  padding: clamp(32px, 12vh, 140px) 20px;
-}
-.session-card {
-  max-width: 480px;
-  margin: 0 auto;
-  background: var(--white);
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: clamp(24px, 5vw, 44px);
-}
-.session-card .brand {
-  padding: 0;
-}
-.session-card h1 {
-  margin: 32px 0 6px;
-}
-.session-card > p {
-  margin: 0 0 20px;
-}
-.session-card #open-session {
-  border-top: 1px solid var(--line);
-  margin-top: 26px;
-  padding-top: 20px;
-}
+.directory { padding: clamp(16px, 2.2vw, 30px); }
+.directory h2 { margin-top: 0; }
+.directory-list { max-height: 19rem; overflow: auto; }
+.session-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--line); padding: 12px 2px; text-decoration: none; color: inherit; }
+.session-row strong { overflow-wrap: anywhere; }
+.session-row span { display: inline-flex; align-items: center; gap: 4px; }
+.create-session, #open-session { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.create-session .formfield, #open-session .formfield { flex: 1 1 160px; margin-bottom: 0; }
+.directory details { margin-top: 18px; }
 .session-id {
   overflow-wrap: anywhere;
   user-select: all;
@@ -1045,10 +1026,6 @@ mark {
   .desk-grid {
     grid-template-columns: minmax(0, 1.5fr) minmax(205px, 0.9fr);
     gap: 13px;
-  }
-  .hero-art {
-    min-width: 150px;
-    width: 24%;
   }
   .panel-head {
     padding: 14px;
@@ -1103,11 +1080,6 @@ mark {
   .source-strip,
   .team-grid {
     gap: 8px;
-  }
-  .hero-art {
-    min-width: 0;
-    width: 22%;
-    background-position: 55% center;
   }
   .hero-content {
     padding: 17px;

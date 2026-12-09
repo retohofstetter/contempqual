@@ -112,8 +112,12 @@ class Workspace:
             if path == "/healthz" and method in ("GET", "HEAD"):
                 result = response(200, {"status": "ok"})
             elif path == "/api/sessions" and method == "POST":
-                read_json(environ)
-                result = response(201, {"id": self.sessions.create().session_id})
+                name = field(read_json(environ), "name", 80, required=False)
+                result = response(201, {"id": self.sessions.create(name).session_id})
+            elif path == "/api/sessions" and method in ("GET", "HEAD"):
+                result = response(200, self.sessions.directory())
+            elif path == "/api/workspace" and method in ("GET", "HEAD") and not environ.get("HTTP_X_CQ_SESSION"):
+                result = StudyAPI(None, self.model).get(path)
             elif path.startswith("/api/"):
                 store = self.sessions.open(environ.get("HTTP_X_CQ_SESSION", ""))
                 api = StudyAPI(store, self.model)
@@ -175,7 +179,8 @@ class StudyAPI:
             return response(
                 200,
                 {
-                    "studies": [summary(s) for s in self.store.all()],
+                    "studies": [summary(s) for s in self.store.all()] if self.store else [],
+                    "session_name": self.store.name if self.store else None,
                     "agents": [asdict(a) for a in TEAM],
                     "framework": FRAMEWORK,
                     "model": self.model.name,
@@ -202,6 +207,9 @@ class StudyAPI:
 
     def action(self, path, data):
         store, engine = self.store, self.engine
+        if path == ["api", "sessions", "publish"]:
+            store.publish(field(data, "name", 80))
+            return
         if path[:2] != ["api", "studies"]:
             raise KeyError("Unknown endpoint.")
         if len(path) == 2:

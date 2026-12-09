@@ -26,7 +26,7 @@ const state = {
 const button = (label, act, symbol, cls = "button", data = "") =>
   `<button type="button" class="${cls}" data-act="${act}" ${data}>${symbol ? icon(symbol) : ""}${esc(label)}</button>`;
 const agent = (id) => state.workspace.agents.find((a) => a.id === id);
-const latest = () => state.study.runs.at(-1);
+const latest = () => state.study?.runs.find((r) => r.status === "running") || state.study?.runs.at(-1);
 const stamp = (at) =>
   new Date(at).toLocaleString(undefined, {
     month: "short",
@@ -90,7 +90,7 @@ function nav() {
   const w = state.workspace,
     s = state.study;
   $("sidebar").innerHTML =
-    `<div class="brand"><img src="/mark.svg" alt="">ContempQual</div><div class="navlabel">Workspace</div><nav aria-label="Research workspace">${Object.entries(
+    `<a class="brand" href="/" aria-label="ContempQual home"><img src="/mark.svg" alt="">ContempQual</a><div class="navlabel">Workspace</div><nav aria-label="Research workspace">${Object.entries(
       labels,
     )
       .map(([key, name]) =>
@@ -99,18 +99,18 @@ function nav() {
           "view",
           key,
           "navitem " + (key === state.view ? "selected" : ""),
-          `data-view="${key}"`,
+          `data-view="${key}" ${!s && ["sources", "journal"].includes(key) ? "disabled" : ""}`,
         ),
       )
       .join("")}</nav>
-    <div class="side-studies"><div class="navlabel">Studies</div>${w.studies.map((x) => `<button class="study-link ${x.id === s.id ? "current" : ""}" data-act="study" data-id="${x.id}"><span class="dot"></span>${esc(x.title)}</button>`).join("")}${button("New study", "new", "plus", "side-new")}</div>
-    <div class="side-foot"><div class="monogram">R</div><div><strong>Researcher</strong><small>Session ${esc(sessionId.slice(0, 8))}</small></div></div>`;
+    ${sessionId ? `<div class="side-studies"><div class="navlabel">Studies</div>${w.studies.map((x) => `<button class="study-link ${x.id === s?.id ? "current" : ""}" data-act="study" data-id="${x.id}"><span class="dot"></span>${esc(x.title)}</button>`).join("")}${button("New study", "new", "plus", "side-new")}</div>` : ""}
+    <div class="side-foot"><div class="monogram">R</div><div><strong>Researcher</strong>${sessionId ? `<small>${esc(w.session_name || "Session " + sessionId.slice(0, 8))}</small>` : ""}</div></div>`;
   $("topbar").innerHTML =
-    `<div class="crumb">${button("", "menu", "menu", "iconbtn mobile-menu", 'aria-label="Toggle navigation"')}${icon("folder")} Workspace ${icon("chev")} <strong>${labels[state.view]}</strong></div><div class="top-actions"><span class="model-state"><span class="dot active"></span>${w.ready ? "Model configured" : "Model offline"}</span>${button("Session", "session", null, "smallbtn")}${button("Export", "export", "down", "smallbtn")}</div>`;
+    `<div class="crumb">${button("", "menu", "menu", "iconbtn mobile-menu", 'aria-label="Toggle navigation"')}${icon("folder")} Workspace ${icon("chev")} <strong>${labels[state.view]}</strong></div><div class="top-actions"><span class="model-state"><span class="dot active"></span>${w.ready ? "Model configured" : "Model offline"}</span>${sessionId ? button("Sessions", "session", null, "smallbtn") : ""}${s ? button("Export", "export", "down", "smallbtn") : ""}</div>`;
 }
 function hero() {
   const s = state.study;
-  return `<section class="hero"><div class="hero-content"><div class="hero-labels"><span class="eyebrow">Active study</span>${s.demo ? '<span class="tag">Fictional example</span>' : ""}${s.parent ? '<span class="tag">Follow-up study</span>' : ""}</div><h2>${esc(s.title)}</h2><p>${esc(s.question)}</p><div class="hero-meta"><span>${icon("sources")} ${s.sources.length} sources</span><span>${icon("team")} ${state.workspace.agents.length} specialists</span></div></div>${s.demo ? '<div class="hero-art" role="img" aria-label="Engraved illustration of a grocery basket"></div>' : ""}</section>`;
+  return `<section class="hero"><div class="hero-content"><div class="hero-labels"><span class="eyebrow">Active study</span>${s.parent ? '<span class="tag">Follow-up study</span>' : ""}</div><h2>${esc(s.title)}</h2><p>${esc(s.question)}</p><div class="hero-meta"><span>${icon("sources")} ${s.sources.length} sources</span><span>${icon("team")} ${state.workspace.agents.length} specialists</span></div></div></section>`;
 }
 function originalLink(source) {
   if (!source?.url || !/^https?:\/\//i.test(source.url)) return "";
@@ -186,11 +186,66 @@ function teamPanel() {
   const order = state.workspace.framework.flatMap((f) => f.roles);
   return `<section class="panel"><div class="panel-head"><h2>Specialist agents</h2><span class="count">${order.length}</span></div><div class="agent-list">${order.map((id) => `<button class="agent-row" data-act="agent" data-id="${id}">${badge(id)}<span><strong>${agent(id).name}</strong><small>${agentStatus(id)}</small></span>${icon("chev")}</button>`).join("")}</div></section>`;
 }
-function figure() {
-  return `<figure class="panel framework-figure"><div class="figure-scroll">${state.figure}</div><figcaption>ContempQual’s agent mapping for the five recommendations in <em>Contemporary Qualitative Consumer Research: A Forward-Looking Agenda</em>. Select a recommendation to inspect its specialists.</figcaption></figure>`;
+function figure(compact = false) {
+  const credit = compact ? "" : "<p>ContempQual’s agent mapping for the five recommendations in <em>Contemporary Qualitative Consumer Research: A Forward-Looking Agenda</em>.</p>";
+  return `<figure class="panel framework-figure ${compact ? "compact" : ""}"><div class="figure-scroll">${state.figure}</div><figcaption><div class="flow-summary" hidden></div>${credit}</figcaption></figure>`;
+}
+function showActivity() {
+  const diagram = document.querySelector(".framework-figure");
+  if (!diagram || !state.study) return;
+  const run = latest();
+  const working = run?.status === "running";
+  if (!working && !state.study.chat_busy) return;
+  const status = working ? (run.needs_web_sources ? "Finding web sources" : "Coordinating analysis") : "Reading your message";
+  diagram.querySelector(".coordination-status").textContent = status.toUpperCase();
+  diagram.querySelector(".orchestrator-node").classList.add("coordinating");
+  const transfers = [];
+  const sending = new Set();
+  const receiving = new Set();
+  const pillarFor = (id) => diagram.querySelector(`[data-agent="${id}"]`).closest("[data-pillar]").dataset.pillar;
+  for (const id of working ? run.active : []) {
+    const specialist = agent(id);
+    const node = diagram.querySelector(`[data-agent="${id}"]`);
+    node.classList.add("working-agent");
+    node.closest("[data-pillar]").classList.add("working-pillar");
+    receiving.add(pillarFor(id));
+    const parents = specialist.parents.filter((parent) => run.outputs[parent]);
+    for (const parent of parents) sending.add(pillarFor(parent));
+    const from = parents.map((parent) => agent(parent).name);
+    if (id === "designer" && run.review) from.push("Researcher review");
+    transfers.push((from.join(" + ") || "Orchestrator") + " → " + specialist.name);
+  }
+  for (const path of diagram.querySelectorAll("[data-route]")) {
+    const group = path.dataset.route;
+    if (sending.has(group)) {
+      const inbound = path.cloneNode(false);
+      inbound.setAttribute("class", "flow-in");
+      inbound.setAttribute("marker-start", "url(#flow-arrow)");
+      if (receiving.has(group)) inbound.setAttribute("transform", "translate(-8 0)");
+      path.after(inbound);
+    }
+    if (receiving.has(group)) {
+      path.setAttribute("class", "flow-out");
+      path.setAttribute("marker-end", "url(#flow-arrow)");
+    }
+  }
+  const summary = diagram.querySelector(".flow-summary");
+  summary.textContent = transfers.length ? transfers.join("\n") : (working && run.needs_web_sources ? "Orchestrator → Public web search" : status);
+  summary.hidden = false;
+}
+function sessionPicker(sessions) {
+  const rows = sessions.map(({id, name}) => `<a class="session-row" href="#session=${esc(id)}"><strong>${esc(name)}</strong><span>${id === sessionId ? "Current" : "Join"} ${icon("chev")}</span></a>`);
+  return `<form class="create-session" id="create-session"><label class="formfield">Session name<input name="name" placeholder="Name your session" maxlength="80"></label><button type="submit" class="button primary">Create session</button></form>
+    <p class="micro muted">Anyone can join a listed session and edit its studies.</p>
+    <h3>Join a session</h3>${rows.length ? `<div class="directory-list">${rows.join("")}</div>` : "<p class='muted'>No sessions listed yet.</p>"}
+    <details><summary>Open by session ID</summary><form id="open-session"><label class="formfield">Session ID<input name="session" required spellcheck="false" autocapitalize="none"></label><button type="submit" class="smallbtn">Open session</button></form></details>`;
 }
 function desk() {
-  return `${hero()}<div class="desk-grid"><div>${chatPanel()}<div class="section-bar"><h2 class="section-title">Research framework</h2>${button("Open figure", "view", "arrow", "linkbtn", 'data-view="framework"')}</div><button class="mini-framework" data-act="view" data-view="framework" aria-label="Open framework figure"><img src="/framework.svg" alt="Five recommendations mapped to seven specialist agents"></button></div>${teamPanel()}</div>`;
+  let primary;
+  if (state.study) primary = chatPanel();
+  else if (sessionId) primary = `<section class="panel directory"><h2>${esc(state.workspace.session_name || "Your session")}</h2><p>Start your first study with a topic or research question.</p>${button("New study", "new", "plus", "button primary")}</section>`;
+  else primary = `<section class="panel directory"><h2>Research sessions</h2>${sessionPicker(state.sessions)}</section>`;
+  return `${state.study ? hero() : ""}<div class="desk-grid"><div>${primary}<div class="section-bar"><h2 class="section-title">Research framework</h2>${button("Open figure", "view", "arrow", "linkbtn", 'data-view="framework"')}</div>${figure(true)}</div>${teamPanel()}</div>`;
 }
 function sourceCard(src) {
   return `<button class="source-card" data-act="source" data-id="${src.id}"><div class="spread"><span class="eyebrow">${esc(src.id)} · ${esc(src.kind)}</span>${icon("file")}</div><h3>${esc(src.title)}</h3><p>${esc(src.text)}</p><span class="tag">${esc(src.provenance)}</span></button>`;
@@ -228,7 +283,7 @@ function render() {
     prevLog.scrollHeight - prevLog.scrollTop - prevLog.clientHeight < 30;
   const oldScroll = prevLog?.scrollTop || 0;
   nav();
-  const headAction =
+  let headAction =
     state.view === "sources"
       ? button("Add source", "add-source", "plus", "button primary")
       : state.view === "framework"
@@ -238,6 +293,7 @@ function render() {
           : state.view === "desk"
             ? button("New study", "new", "plus")
             : button("Revise question", "revise", "designer");
+  if (!s && state.view !== "framework") headAction = "";
   let content = "";
   if (state.view === "desk") content = desk();
   if (state.view === "team")
@@ -248,7 +304,7 @@ function render() {
             `<div class="section-bar"><h2 class="section-title group-title"><span>${String(i + 1).padStart(2, "0")}</span>${esc(f.title)}</h2></div><div class="team-grid">${f.roles.map(agentCard).join("")}</div>`,
         )
         .join("") +
-      `<div class="section-bar"><h2 class="section-title">Agent runs</h2></div>${runList()}`;
+      (s ? `<div class="section-bar"><h2 class="section-title">Agent runs</h2></div>${runList()}` : "");
   if (state.view === "sources")
     content = `<p class="muted">Source material for ${esc(s.title)}.</p>${s.sources.length ? `<div class="source-strip">${s.sources.map(sourceCard).join("")}</div>` : '<div class="panel empty">Add an interview, field note, diary, or other text to begin examining evidence.</div>'}`;
   if (state.view === "framework")
@@ -256,7 +312,7 @@ function render() {
       figure() +
       `<div class="section-bar"><h2 class="section-title">The five recommendations</h2></div><div class="col">${w.framework.map((f, i) => `<button class="panel framework-row" data-act="pillar" data-index="${i}"><span class="number">${String(i + 1).padStart(2, "0")}</span><div><strong>${esc(f.title)}</strong><p>${esc(f.purpose)}</p></div>${icon("chev")}</button>`).join("")}</div>`;
   if (state.view === "journal")
-    content = `${s.parent ? `<div class="notice">Continues <button class="linkbtn" data-act="study" data-id="${s.parent.id}">${esc(s.parent.title)}</button><br>${esc(s.parent.interpretation)}</div>` : ""}<h2 class="section-title">Agent runs</h2><div class="run-list">${runList()}</div><div class="section-bar"><h2 class="section-title">Decision log</h2></div><div class="panel">${[
+    content = `${s.parent ? `<div class="notice">Continues ${w.studies.some((entry) => entry.id === s.parent.id) ? button(s.parent.title, "study", null, "linkbtn", `data-id="${esc(s.parent.id)}"`) : esc(s.parent.title)}<br>${esc(s.parent.interpretation)}</div>` : ""}<h2 class="section-title">Agent runs</h2><div class="run-list">${runList()}</div><div class="section-bar"><h2 class="section-title">Decision log</h2></div><div class="panel">${[
       ...s.journal,
     ]
       .reverse()
@@ -267,6 +323,7 @@ function render() {
       .join("")}</div>`;
   $("page").innerHTML =
     `<div class="page-head"><h1>${labels[state.view]}</h1>${headAction}</div>${content}`;
+  showActivity();
   if ($("conversation"))
     $("conversation").scrollTop = stick
       ? $("conversation").scrollHeight
@@ -279,7 +336,7 @@ function render() {
 async function refresh() {
   const sid = state.study.id;
   const fresh = await request("/api/studies/" + sid);
-  if (state.study.id !== sid) return;
+  if (state.study.id !== sid || JSON.stringify(state.study) === JSON.stringify(fresh)) return;
   state.study = fresh;
   render();
 }
@@ -324,10 +381,10 @@ function showSource(id, quote = "") {
 function showAgent(id) {
   const a = agent(id),
     f = state.workspace.framework.find((x) => x.roles.includes(id));
-  const r = [...state.study.runs].reverse().find((r) => r.outputs[id]);
+  const r = state.study?.runs.findLast((r) => r.outputs[id]);
   dialog(
     a.name,
-    `<span class="eyebrow">${esc(a.artifact)}</span><p>${esc(a.task)}</p><h3>Framework recommendation</h3><p>${esc(f.title)}</p><h3>Inputs</h3><p>${esc(["Study question", id === "curator" ? "Available sources" : "Source corpus", ...a.parents.map((k) => agent(k).artifact), ...(id === "designer" ? ["Researcher’s reviewed interpretation"] : [])].join(" · "))}</p>${r ? `<h3>Latest output</h3>${items(a, r)}` : ""}<div class="form-end">${id === "designer" ? button("Inspect runs", "view", "journal", "button", 'data-view="journal"') : button("Commission agent", "commission", "arrow", "button primary", `data-id="${id}"`)}</div>`,
+    `<span class="eyebrow">${esc(a.artifact)}</span><p>${esc(a.task)}</p><h3>Framework recommendation</h3><p>${esc(f.title)}</p><h3>Inputs</h3><p>${esc(["Study question", id === "curator" ? "Available sources" : "Source corpus", ...a.parents.map((k) => agent(k).artifact), ...(id === "designer" ? ["Researcher’s reviewed interpretation"] : [])].join(" · "))}</p>${r ? `<h3>Latest output</h3>${items(a, r)}` : ""}<div class="form-end">${!state.study ? "" : id === "designer" ? button("Inspect runs", "view", "journal", "button", 'data-view="journal"') : button("Commission agent", "commission", "arrow", "button primary", `data-id="${id}"`)}</div>`,
   );
 }
 function items(a, r) {
@@ -378,18 +435,10 @@ async function clickAction(el) {
     id = el.dataset.id,
     idx = Number(el.dataset.index);
   if (act === "close") return $("modal").close();
-  if (act === "new-session") {
-    el.disabled = true;
-    try {
-      const created = await request("/api/sessions", {});
-      openSession(created.id);
-    } finally {
-      el.disabled = false;
-    }
-    return;
-  }
   if (act === "session") {
-    return dialog("Your session", `<p>Anyone with the ID or link can open and edit this workspace.</p><h3>Session ID</h3><p class="session-id"><code>${esc(sessionId)}</code></p><div class="row wrap">${button("Copy session link", "copy-session", null, "button primary")}${button("New session", "new-session", "plus")}<a class="button" href="/">Open another session</a></div>`);
+    const sessions = await request("/api/sessions");
+    const publish = state.workspace.session_name ? "" : `<form id="publish-session"><label class="formfield">Public session name<input name="name" maxlength="80" required></label><button type="submit" class="smallbtn">List this session publicly</button></form>`;
+    return dialog("Sessions", `<h3>${esc(state.workspace.session_name || "Your session")}</h3><p class="session-id"><code>${esc(sessionId)}</code></p>${button("Copy session link", "copy-session", null, "smallbtn")}${publish}<hr>${sessionPicker(sessions)}`);
   }
   if (act === "copy-session") {
     await navigator.clipboard.writeText(location.href);
@@ -534,11 +583,30 @@ document.addEventListener("click", (e) => {
 document.addEventListener("submit", async (e) => {
   e.preventDefault();
   const f = e.target;
+  if (f.id === "create-session" || f.id === "publish-session") {
+    const submit = f.querySelector('[type="submit"]');
+    if (submit.disabled) return;
+    submit.disabled = true;
+    try {
+      const data = {name: f.elements.name.value.trim()};
+      if (f.id === "publish-session") {
+        await request("/api/sessions/publish", data);
+        location.reload();
+      } else {
+        const created = await request("/api/sessions", data);
+        openSession(created.id);
+      }
+    } catch (err) {
+      toast(err.message);
+      submit.disabled = false;
+    }
+    return;
+  }
   if (f.id === "open-session") {
     try {
       openSession(f.elements.session.value.trim());
     } catch (err) {
-      $("session-error").textContent = err.message;
+      toast(err.message);
     }
     return;
   }
@@ -582,28 +650,24 @@ document.addEventListener("submit", async (e) => {
   }
 });
 async function init() {
-  if (!location.hash) return;
-  if (!/^[a-f0-9]{32}$/.test(sessionId || "")) throw Error("Enter a valid session ID.");
-  const [w, svg] = await Promise.all([
+  if (sessionId !== null && !/^[a-f0-9]{32}$/.test(sessionId)) throw Error("Enter a valid session ID.");
+  const [w, svg, sessions] = await Promise.all([
     request("/api/workspace"),
     fetch("/framework.svg").then((r) => r.text()),
+    sessionId ? [] : request("/api/sessions"),
   ]);
   state.workspace = w;
   state.figure = svg;
+  state.sessions = sessions;
   const last = sessionStorage.getItem("cq-study-" + sessionId);
-  await choose(w.studies.some((s) => s.id === last) ? last : w.studies[0].id);
-  $("workspace").hidden = false;
-  $("session-home").hidden = true;
+  if (w.studies.length) await choose(w.studies.some((s) => s.id === last) ? last : w.studies[0].id);
+  else render();
+  // Pick up runs started by another participant, then follow them at the active cadence.
+  let lastPoll = 0;
   setInterval(async () => {
-    if (
-      state.loading ||
-      !state.study ||
-      !(
-        state.study.chat_busy ||
-        state.study.runs.some((r) => r.status === "running")
-      )
-    )
-      return;
+    if (state.loading || !state.study || document.hidden) return;
+    if (!state.study.chat_busy && latest()?.status !== "running" && Date.now() - lastPoll < 10000) return;
+    lastPoll = Date.now();
     state.loading = true;
     try {
       await refresh();
@@ -615,5 +679,5 @@ async function init() {
   }, 1700);
 }
 init().catch((err) => {
-  $("session-error").textContent = err.message;
+  $("page").innerHTML = `<h1>Research desk</h1><p role="alert">${esc(err.message)}</p><a class="button" href="/">Open session list</a>`;
 });

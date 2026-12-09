@@ -50,7 +50,10 @@ class ResearchTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.db = os.path.join(folder.name, "research.sqlite")
         self.store = Sessions(self.db).create()
-        self.sid = self.store.all()[0]["id"]
+        study = new_study("Household purchases", "How do shoppers choose a gift?")
+        add_source(study, "Gift selection", "Interview", "", "I pick the coffee myself when it is a gift.", "Empirical material")
+        self.store.create(study)
+        self.sid = study["id"]
         self.model = RecordedModel()
         self.engine = Engine(self.store, self.model)
         patcher = patch("contempqual.engine.background", lambda fn, *args: fn(*args))
@@ -70,7 +73,6 @@ class ResearchTests(unittest.TestCase):
         self.store.create(topic)
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(self.engine.begin_topic, [topic["id"], topic["id"]]))
-        self.engine.begin_topic(self.sid)  # The fictional example stays idle.
         discover.assert_called_once_with(self.model, topic["title"], topic["question"])
         self.assertCountEqual([name for name, _ in self.model.calls], ["scout", "comparator", "coder", "theorist"])
         inputs = dict(self.model.calls)["theorist"]
