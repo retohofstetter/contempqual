@@ -523,9 +523,20 @@ main {
   flex-wrap: wrap;
   gap: 6px;
   margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.chips legend {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 0 0 6px;
 }
 .chip {
   border: 1px solid #dadada;
+  max-width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
   background: #fafafa;
   font-size: 11px;
   border-radius: 20px;

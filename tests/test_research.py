@@ -32,6 +32,7 @@ class RecordedModel:
                 "focus": "Check the gift purchases.",
                 "reply": "I can examine that question.",
                 "evidence": [],
+                "suggestions": ["Compare gift purchases with everyday purchases.", "Which accounts mention price?"],
             }, meta
         a = BY_ID[name]
         evidence = []
@@ -145,6 +146,35 @@ class ResearchTests(unittest.TestCase):
         self.assertIn("Safety may explain", report(ran))
         self.assertTrue(ran["runs"][0]["attempts"][0]["messages"])
         self.assertNotIn("attempts", public_study(ran)["runs"][0])
+
+    def test_chat_suggestions_survive_reopening_and_can_be_sent_directly(self):
+        self.model.action = "discuss"
+        self.engine.chat(self.sid, "How could we develop this study?")
+        reopened = self.store.sessions.open(self.store.session_id).get(self.sid)
+        options = reopened["messages"][-1]["suggestions"]
+        self.assertEqual(len(options), 2)
+        self.model.action = "delegate"
+        self.engine.chat(self.sid, options[0])
+        after = self.store.get(self.sid)
+        self.assertEqual([m["text"] for m in after["messages"] if m["role"] == "user"][-1], options[0])
+        self.assertEqual(after["runs"][-1]["status"], "complete")
+
+    @patch("contempqual.engine.discover")
+    def test_followup_suggestion_starts_one_linked_analysis(self, discover):
+        discover.return_value = [{"url": "https://example.org/gift", "title": "Gift", "text": "I recall choosing the gift for her."}]
+        self.engine.begin_topic(self.sid)
+        run, = self.store.get(self.sid)["runs"]
+        api = StudyAPI(self.store, self.model)
+        path = ["api", "studies", self.sid, "runs", run["id"], "follow-up"]
+        data = {"index": 0, "start_analysis": True}
+        child = api.action(path, data)
+        self.assertEqual(child["id"], api.action(path, data)["id"])
+        child_doc = self.store.get(child["id"])
+        self.assertEqual(child_doc["question"], run["outputs"]["designer"]["result"]["items"][0]["question"])
+        child_run, = child_doc["runs"]
+        self.assertEqual(child_run["status"], "complete")
+        self.assertCountEqual(child_run["outputs"], BY_ID)
+        discover.assert_called_once()
 
     def test_rejected_quotation_stops_dependents_and_retry_reuses_valid_outputs(self):
         self.model.invalid_role = "coder"

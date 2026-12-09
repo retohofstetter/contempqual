@@ -175,6 +175,33 @@ function runButton(rid) {
     `data-id="${esc(rid)}"`,
   );
 }
+function nextStepButtons(study, run) {
+  const runData = run ? `data-id="${esc(run.id)}"` : "";
+  if (run?.status === "running") return button("See active handoffs", "run", "arrow", "chip", runData);
+  if (!state.workspace.ready || study.chat_busy) return "";
+  if (run?.status === "failed") return button("Resume interrupted run", "retry", "arrow", "chip", runData);
+  if (run?.status === "review") return button("Review the interpretation", "review", "arrow", "chip", runData);
+
+  const actions = [];
+  const plans = run?.outputs.designer?.result.items || [];
+  for (const [index, plan] of plans.entries()) {
+    const child = run.followups?.[index];
+    const label = (child ? "Continue study" : "Research next") + " · " + plan.question;
+    actions.push(child ? button(label, "study", "arrow", "chip", `data-id="${esc(child)}"`)
+      : button(label, "research-followup", "arrow", "chip", `${runData} data-index="${index}"`));
+  }
+  let prompts = study.messages.at(-1)?.suggestions;
+  if (!prompts?.length) {
+    if (plans.length) prompts = ["Which findings support the proposed design?"];
+    else if (run?.outputs.theorist) prompts = ["Check the explanation for counterexamples.", "Which evidence would distinguish rival explanations?"];
+    else if (study.sources.length) prompts = ["Identify the central puzzle in my sources.", "Compare the sources for disagreements."];
+    else prompts = ["Research this question using public web sources.", "Propose a sampling strategy for this question."];
+  }
+  for (const prompt of prompts) {
+    actions.push(button(prompt, "prompt", "arrow", "chip", `data-prompt="${esc(prompt)}"`));
+  }
+  return actions.join("");
+}
 function chatPanel() {
   const s = state.study,
     w = state.workspace;
@@ -187,24 +214,7 @@ function chatPanel() {
         `<article class="message ${m.role}"><div class="message-head">${m.role === "user" ? "Researcher" : "Orchestrator"} <time>${stamp(m.at)}</time></div><p>${esc(m.text)}</p>${evidence(m.evidence)}${m.run ? runButton(m.run) : ""}</article>`,
     )
     .join("");
-  const prompts = s.sources.length
-    ? [
-        [
-          "Find the puzzle",
-          "Ask the phenomenon scout to identify the central puzzle in my sources.",
-        ],
-        [
-          "Compare sources",
-          "Delegate a comparison of my sources to the case comparator.",
-        ],
-        ["Run the team", "Run the full research team on my sources."],
-      ]
-    : [
-        [
-          "Plan my evidence",
-          "Ask the evidence planner to propose a sampling strategy for this study.",
-        ],
-      ];
+  const steps = nextStepButtons(s, run);
   return `<section class="panel chatpanel"><div class="panel-head"><div class="inline"><span class="orb">${coordinating ? hourglass() : icon("orchestrator")}</span><div><h2>Orchestrator</h2><p>Research coordination</p></div></div><span class="tag">${s.chat_busy ? "Responding" : coordinating ? "Working" : "Chat"}</span></div><div class="conversation" id="conversation" role="log" aria-label="Study conversation">
     ${history || (startingTopic ? "" : `<div class="welcome"><strong>Where would you like to begin?</strong><p>${s.sources.length ? "We can explore a puzzle in your sources, compare cases, or commission the full team. What would you like to investigate?" : "Tell me about the phenomenon you want to investigate. We can frame the question and ask the evidence planner where to look first."}</p></div>`)}
     ${s.chat_busy ? '<div class="working">The orchestrator is reading your message…</div>' : ""}${
@@ -213,10 +223,10 @@ function chatPanel() {
             run.needs_web_sources ? "Finding public sources for " + s.title : run
               .active.map((k) => agent(k).name)
               .join(" · ") || "Preparing handoff",
-          )} ${runButton(latest().id)}</div>`
+          )}</div>`
         : ""
     }</div>
-    <div class="chat-foot">${!history && !startingTopic ? `<div class="chips">${prompts.map(([lab, q]) => button(lab, "prompt", null, "chip", `data-prompt="${esc(q)}"`)).join("")}</div>` : ""}<form id="chat-form" class="composer"><label class="sr-only" for="chat-input">Message the orchestrator</label><textarea id="chat-input" placeholder="Message the orchestrator…" rows="2" maxlength="2000" required>${esc(state.draft)}</textarea><button class="send" aria-label="Send message" ${s.chat_busy || !w.ready ? "disabled" : ""}>${icon("send")}</button></form>${!w.ready ? '<p class="micro muted">Configure a model in the server environment to use chat.</p>' : ""}</div></section>`;
+    <div class="chat-foot">${steps ? `<fieldset class="chips"><legend>Suggested next steps</legend>${steps}</fieldset>` : ""}<form id="chat-form" class="composer"><label class="sr-only" for="chat-input">Message the orchestrator</label><textarea id="chat-input" placeholder="Message the orchestrator…" rows="2" maxlength="2000" required>${esc(state.draft)}</textarea><button class="send" aria-label="Send message" ${s.chat_busy || !w.ready ? "disabled" : ""}>${icon("send")}</button></form>${!w.ready ? '<p class="micro muted">Configure a model in the server environment to use chat.</p>' : ""}</div></section>`;
 }
 function orchestratorWorking(run) {
   return state.study?.chat_busy || (run?.status === "running" && !run.active.length);
@@ -412,17 +422,22 @@ async function choose(id) {
   } catch { /* Selecting a study does not require browser storage. */ }
   render();
 }
-async function sendChat(message) {
-  if (!message.trim() || state.study.chat_busy) return;
+async function sendChat(message, keepDraft = false) {
+  const sid = state.study.id;
+  if (!message.trim() || state.study.chat_busy || state.sendingChat === sid) return;
+  state.sendingChat = sid;
   const f = $("chat-form");
   if (f) f.querySelector("button").disabled = true;
   try {
     await request(apiRoot() + "/chat", { message: message.trim() });
-    state.draft = "";
+    if (state.study.id !== sid) return;
+    if (!keepDraft && state.draft === message) state.draft = "";
     await refresh();
   } catch (error) {
     if (f) f.querySelector("button").disabled = false;
     throw error;
+  } finally {
+    if (state.sendingChat === sid) state.sendingChat = null;
   }
 }
 function showSource(id, quote = "") {
@@ -594,7 +609,15 @@ async function clickAction(el) {
       "start",
       `data-id="${id || "team"}"`,
     );
-  if (act === "prompt") return sendChat(el.dataset.prompt);
+  if (act === "prompt") return sendChat(el.dataset.prompt, true);
+  if (act === "research-followup") {
+    const sid = state.study.id;
+    const child = await request(`${apiRoot()}/runs/${id}/follow-up`, { index: idx, start_analysis: true });
+    if (state.study.id !== sid) return;
+    state.workspace = await request("/api/workspace");
+    if (state.study.id === sid) await choose(child.id);
+    return;
+  }
   if (act === "retry") {
     await request(`${apiRoot()}/runs/${id}/retry`, {});
     await refresh();
@@ -637,7 +660,12 @@ document.addEventListener("click", (e) => {
   if (e.target === $("modal")) return $("modal").close();
   const el = e.target.closest("[data-act]");
   if (el) {
-    clickAction(el).catch((err) => toast(err.message));
+    const steps = el.closest(".chips");
+    if (steps?.disabled) return;
+    if (steps) steps.disabled = true;
+    clickAction(el).catch((err) => toast(err.message)).finally(() => {
+      if (steps) steps.disabled = false;
+    });
     return;
   }
   const pillar = e.target.closest("[data-pillar]");

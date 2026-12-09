@@ -89,6 +89,9 @@ Do not require an interview upload. If analysis is already running, discuss its 
 Use review for a request to approve or revise an interpretation or design a next study after critique. Approval is recorded in the review form.
 The backend performs actions; never claim a task has finished or a review has been saved.
 Focus is a brief tailored instruction for delegated work. Use an empty focus for discussion. For routing actions, return an empty evidence list and no empirical claims. Only the discuss action needs a conversational answer.
+For discuss, suggest two distinct next requests the researcher could send in one click. Phrase each as a short
+question or instruction in the researcher's language, grounded in this exchange, study or specialist outputs.
+Keep each under 120 characters. For routing actions return an empty suggestions array.
 For any empirical statement in your reply, cite a short exact excerpt using its source ID. Clearly identify fiction and conjecture.
 Do not invent outputs, quotations, participants, or research literature. Reply in at most 90 words."""
 CHAT_SCHEMA = obj(
@@ -98,6 +101,7 @@ CHAT_SCHEMA = obj(
         "focus": TEXT,
         "reply": TEXT,
         "evidence": CITATIONS,
+        "suggestions": {"type": "array", "items": TEXT},
     }
 )
 
@@ -111,11 +115,11 @@ class Engine:
         if not self.model.ready:
             raise ModelError("Connect a model provider to run the agents.")
 
-    def begin_topic(self, sid):
+    def begin_topic(self, sid, *, start_followup=False):
         if not self.model.ready:
             return
         with self.store.edit(sid) as study:
-            if study["demo"] or study["parent"] or study["chat_busy"]:
+            if study["demo"] or (study["parent"] and not start_followup) or study["chat_busy"]:
                 return
             if any(r["status"] == "running" for r in study["runs"]):
                 return
@@ -355,6 +359,11 @@ class Engine:
                     trace.update(meta, response=answer)
                     check_evidence(answer["evidence"], s["sources"], required=False)
                 reply.update(text=answer["reply"], evidence=answer["evidence"])
+                suggestions = answer.get("suggestions")
+                if isinstance(suggestions, list):
+                    reply["suggestions"] = list(dict.fromkeys(
+                        text.strip() for text in suggestions if isinstance(text, str) and 0 < len(text.strip()) <= 160
+                    ))[:2]
             elif action == "review" or (action == "delegate" and answer["specialist"] == "designer"):
                 if r and r["status"] == "review":
                     reply.update(

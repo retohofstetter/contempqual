@@ -288,8 +288,14 @@ class StudyAPI:
                     "interpretation_author": review["author"] if review else BY_ID["theorist"].name,
                     "plan": plan,
                 }
-                child = new_study(field(data, "title", 140), plan["question"], parent)
-                return summary(store.create_followup(sid, rid, index, child))
+                start_analysis = data.get("start_analysis") is True
+                if start_analysis:
+                    engine.require_model()
+                title = plan["question"][:140] if start_analysis else field(data, "title", 140)
+                child = store.create_followup(sid, rid, index, new_study(title, plan["question"], parent))
+                if start_analysis:
+                    engine.begin_topic(child["id"], start_followup=True)
+                return summary(child)
         raise KeyError("Unknown endpoint.")
 
 
