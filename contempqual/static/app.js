@@ -34,12 +34,15 @@ const stamp = (at) =>
     hour: "2-digit",
     minute: "2-digit",
   });
-const badge = (id) => `<span class="avatar">${icon(id)}</span>`;
+const hourglassAsset = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "/hourglass.png" : "/hourglass.gif";
+const hourglass = () => `<img src="${hourglassAsset()}" width="24" height="24" alt="">`;
+const badge = (id) => `<span class="avatar">${agentStatus(id) === "Working" ? hourglass() : icon(id)}</span>`;
 const apiRoot = () => "/api/studies/" + state.study.id;
 const sessionId = new URLSearchParams(location.hash.slice(1)).get("session");
-async function apiFetch(path, data) {
+const validSessionId = /^[a-f0-9]{32}$/;
+async function apiFetch(path, data, selectedSession = sessionId) {
   const headers = {};
-  if (sessionId && path !== "/api/sessions") headers["X-CQ-Session"] = sessionId;
+  if (selectedSession && path !== "/api/sessions") headers["X-CQ-Session"] = selectedSession;
   const options = { headers };
   if (data !== undefined) {
     options.method = "POST";
@@ -57,12 +60,50 @@ async function request(path, data) {
   return (await apiFetch(path, data)).json();
 }
 function openSession(id) {
-  if (!/^[a-f0-9]{32}$/.test(id)) throw Error("Enter a valid session ID.");
+  if (!validSessionId.test(id)) throw Error("Enter a valid session ID.");
   const hash = "#session=" + id;
   if (location.hash === hash) location.reload();
   else location.hash = hash;
 }
 window.addEventListener("hashchange", () => location.reload());
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted && !sessionId) location.reload();
+});
+
+function rememberSession(id) {
+  try {
+    localStorage.setItem("cq-session-" + id, "1");
+  } catch { /* The session link also works when browser storage is unavailable. */ }
+}
+
+function rememberedIds(storageName, prefix) {
+  try {
+    return Object.keys(window[storageName])
+      .filter((key) => key.startsWith(prefix))
+      .map((key) => key.slice(prefix.length))
+      .filter((id) => validSessionId.test(id));
+  } catch {
+    return [];
+  }
+}
+
+async function sessionDirectory() {
+  const listed = await request("/api/sessions");
+  // Older clients kept just the selected study in the tab, keyed by its session ID.
+  const known = new Set([...rememberedIds("localStorage", "cq-session-"), ...rememberedIds("sessionStorage", "cq-study-")]);
+  for (const { id } of listed) known.delete(id);
+  const local = await Promise.all(Array.from(known, async (id) => {
+    try {
+      const response = await apiFetch("/api/workspace", undefined, id);
+      const workspace = await response.json();
+      rememberSession(id);
+      return { id, name: workspace.session_name || workspace.studies[0]?.title || "Session " + id.slice(0, 8), local: true };
+    } catch {
+      return null;
+    }
+  }));
+  return [...local.filter(Boolean), ...listed];
+}
 let toastTimer;
 function toast(text) {
   $("toast").textContent = text;
@@ -138,6 +179,7 @@ function chatPanel() {
   const s = state.study,
     w = state.workspace;
   const run = latest();
+  const coordinating = orchestratorWorking(run);
   const startingTopic = run?.topic_start && run.status === "running";
   const history = s.messages
     .map(
@@ -163,7 +205,7 @@ function chatPanel() {
           "Ask the evidence planner to propose a sampling strategy for this study.",
         ],
       ];
-  return `<section class="panel chatpanel"><div class="panel-head"><div class="inline"><span class="orb">${icon("orchestrator")}</span><div><h2>Orchestrator</h2><p>Research coordination</p></div></div><span class="tag">${s.chat_busy ? "Responding" : "Chat"}</span></div><div class="conversation" id="conversation" role="log" aria-label="Study conversation">
+  return `<section class="panel chatpanel"><div class="panel-head"><div class="inline"><span class="orb">${coordinating ? hourglass() : icon("orchestrator")}</span><div><h2>Orchestrator</h2><p>Research coordination</p></div></div><span class="tag">${s.chat_busy ? "Responding" : coordinating ? "Working" : "Chat"}</span></div><div class="conversation" id="conversation" role="log" aria-label="Study conversation">
     ${history || (startingTopic ? "" : `<div class="welcome"><strong>Where would you like to begin?</strong><p>${s.sources.length ? "We can explore a puzzle in your sources, compare cases, or commission the full team. What would you like to investigate?" : "Tell me about the phenomenon you want to investigate. We can frame the question and ask the evidence planner where to look first."}</p></div>`)}
     ${s.chat_busy ? '<div class="working">The orchestrator is reading your message…</div>' : ""}${
       latest()?.status === "running"
@@ -176,9 +218,12 @@ function chatPanel() {
     }</div>
     <div class="chat-foot">${!history && !startingTopic ? `<div class="chips">${prompts.map(([lab, q]) => button(lab, "prompt", null, "chip", `data-prompt="${esc(q)}"`)).join("")}</div>` : ""}<form id="chat-form" class="composer"><label class="sr-only" for="chat-input">Message the orchestrator</label><textarea id="chat-input" placeholder="Message the orchestrator…" rows="2" maxlength="2000" required>${esc(state.draft)}</textarea><button class="send" aria-label="Send message" ${s.chat_busy || !w.ready ? "disabled" : ""}>${icon("send")}</button></form>${!w.ready ? '<p class="micro muted">Configure a model in the server environment to use chat.</p>' : ""}</div></section>`;
 }
+function orchestratorWorking(run) {
+  return state.study?.chat_busy || (run?.status === "running" && !run.active.length);
+}
 function agentStatus(id) {
   const r = latest();
-  if (r?.active.includes(id)) return "Working";
+  if (r?.status === "running" && r.active.includes(id)) return "Working";
   if (r?.outputs[id]) return "Output ready";
   return "Available";
 }
@@ -199,6 +244,9 @@ function showActivity() {
   const status = working ? (run.needs_web_sources ? "Finding web sources" : "Coordinating analysis") : "Reading your message";
   diagram.querySelector(".coordination-status").textContent = status.toUpperCase();
   diagram.querySelector(".orchestrator-node").classList.add("coordinating");
+  if (orchestratorWorking(run)) {
+    addDiagramHourglass(diagram.querySelector(".orchestrator-node").parentNode, 312, 221);
+  }
   const transfers = [];
   const sending = new Set();
   const receiving = new Set();
@@ -229,14 +277,28 @@ function showActivity() {
       path.setAttribute("marker-end", "url(#flow-arrow)");
     }
   }
+  for (const pillar of diagram.querySelectorAll(".working-pillar")) {
+    const circle = pillar.querySelector("circle");
+    addDiagramHourglass(pillar, circle.cx.baseVal.value - 14, circle.cy.baseVal.value - 14);
+  }
   const summary = diagram.querySelector(".flow-summary");
   summary.textContent = transfers.length ? transfers.join("\n") : (working && run.needs_web_sources ? "Orchestrator → Public web search" : status);
   summary.hidden = false;
 }
+function addDiagramHourglass(group, x, y) {
+  const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
+  image.setAttribute("href", hourglassAsset());
+  image.setAttribute("x", x);
+  image.setAttribute("y", y);
+  image.setAttribute("width", 28);
+  image.setAttribute("height", 28);
+  image.setAttribute("aria-hidden", "true");
+  group.append(image);
+}
 function sessionPicker(sessions) {
-  const rows = sessions.map(({id, name}) => `<a class="session-row" href="#session=${esc(id)}"><strong>${esc(name)}</strong><span>${id === sessionId ? "Current" : "Join"} ${icon("chev")}</span></a>`);
+  const rows = sessions.map(({id, name, local}) => `<a class="session-row" href="#session=${esc(id)}"><strong>${esc(name)}</strong><span>${local ? "Saved in this browser · " : ""}${id === sessionId ? "Current" : "Join"} ${icon("chev")}</span></a>`);
   return `<form class="create-session" id="create-session"><label class="formfield">Session name<input name="name" placeholder="Name your session" maxlength="80"></label><button type="submit" class="button primary">Create session</button></form>
-    <p class="micro muted">Anyone can join a listed session and edit its studies.</p>
+    <p class="micro muted">New sessions are public. Anyone can join and edit their studies.</p>
     <h3>Join a session</h3>${rows.length ? `<div class="directory-list">${rows.join("")}</div>` : "<p class='muted'>No sessions listed yet.</p>"}
     <details><summary>Open by session ID</summary><form id="open-session"><label class="formfield">Session ID<input name="session" required spellcheck="false" autocapitalize="none"></label><button type="submit" class="smallbtn">Open session</button></form></details>`;
 }
@@ -345,7 +407,9 @@ async function choose(id) {
   state.study = study;
   state.view = "desk";
   state.draft = "";
-  sessionStorage.setItem("cq-study-" + sessionId, id);
+  try {
+    sessionStorage.setItem("cq-study-" + sessionId, id);
+  } catch { /* Selecting a study does not require browser storage. */ }
   render();
 }
 async function sendChat(message) {
@@ -436,7 +500,7 @@ async function clickAction(el) {
     idx = Number(el.dataset.index);
   if (act === "close") return $("modal").close();
   if (act === "session") {
-    const sessions = await request("/api/sessions");
+    const sessions = await sessionDirectory();
     const publish = state.workspace.session_name ? "" : `<form id="publish-session"><label class="formfield">Public session name<input name="name" maxlength="80" required></label><button type="submit" class="smallbtn">List this session publicly</button></form>`;
     return dialog("Sessions", `<h3>${esc(state.workspace.session_name || "Your session")}</h3><p class="session-id"><code>${esc(sessionId)}</code></p>${button("Copy session link", "copy-session", null, "smallbtn")}${publish}<hr>${sessionPicker(sessions)}`);
   }
@@ -650,16 +714,22 @@ document.addEventListener("submit", async (e) => {
   }
 });
 async function init() {
-  if (sessionId !== null && !/^[a-f0-9]{32}$/.test(sessionId)) throw Error("Enter a valid session ID.");
+  if (sessionId !== null && !validSessionId.test(sessionId)) throw Error("Enter a valid session ID.");
   const [w, svg, sessions] = await Promise.all([
     request("/api/workspace"),
     fetch("/framework.svg").then((r) => r.text()),
-    sessionId ? [] : request("/api/sessions"),
+    sessionId ? [] : sessionDirectory(),
   ]);
   state.workspace = w;
   state.figure = svg;
   state.sessions = sessions;
-  const last = sessionStorage.getItem("cq-study-" + sessionId);
+  let last;
+  if (sessionId) {
+    rememberSession(sessionId);
+    try {
+      last = sessionStorage.getItem("cq-study-" + sessionId);
+    } catch { /* Use the first study when there is no saved selection. */ }
+  }
   if (w.studies.length) await choose(w.studies.some((s) => s.id === last) ? last : w.studies[0].id);
   else render();
   // Pick up runs started by another participant, then follow them at the active cadence.
