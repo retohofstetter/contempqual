@@ -951,14 +951,27 @@ mark {
   border-top: 1px solid var(--line);
 }
 .working-agent { fill: #0d6858; font-weight: bold; text-decoration: underline; }
-.working-pillar > rect { stroke: #147362; stroke-width: 3; animation: agent-pulse 1.4s ease-in-out infinite alternate; }
-.coordinating { fill: #255b51; }
+.active-box, .working-pillar > rect, .coordinating {
+  --active-base: #e0eeea;
+  --active-light: #f3f8f6;
+  animation: activity-pulse 1.3s ease-in-out infinite alternate;
+}
+.active-box { background-color: var(--active-base); }
+.working-pillar > rect { fill: var(--active-base); stroke: #147362; stroke-width: 2; }
+.coordinating {
+  --active-base: #24574e;
+  --active-light: #32665b;
+  fill: var(--active-base);
+}
 .flow-out, .flow-in { stroke: #12685a; stroke-width: 3; stroke-dasharray: 6 5; animation: flow .75s linear infinite; }
 .flow-in { animation-direction: reverse; }
 @keyframes flow { to { stroke-dashoffset: -22; } }
-@keyframes agent-pulse { to { stroke-opacity: .5; } }
+@keyframes activity-pulse {
+  from { background-color: var(--active-base); fill: var(--active-base); }
+  to { background-color: var(--active-light); fill: var(--active-light); }
+}
 @media (prefers-reduced-motion: reduce) {
-  .working-pillar > rect, .flow-out, .flow-in { animation: none; }
+  .active-box, .working-pillar > rect, .coordinating, .flow-out, .flow-in { animation: none; }
 }
 .framework-row {
   display: flex;
