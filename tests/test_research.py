@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from contempqual.agents import BY_ID, FRAMEWORK, check_evidence
 from contempqual.engine import Conflict, Engine
-from contempqual.server import public_study, report
+from contempqual.server import StudyAPI, public_study, report
 from contempqual.provider import ModelError
 from contempqual.store import Sessions, add_source, new_study
 
@@ -74,7 +74,10 @@ class ResearchTests(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(self.engine.begin_topic, [topic["id"], topic["id"]]))
         discover.assert_called_once_with(self.model, topic["title"], topic["question"])
-        self.assertCountEqual([name for name, _ in self.model.calls], ["scout", "comparator", "coder", "theorist"])
+        self.assertCountEqual([name for name, _ in self.model.calls], BY_ID)
+        designer = dict(self.model.calls)["designer"]
+        self.assertEqual(set(designer["handoffs"]), {"theorist", "critic", "curator"})
+        self.assertNotIn("reviewed_interpretation", designer)
         inputs = dict(self.model.calls)["theorist"]
         self.assertEqual(inputs["question"], topic["question"])
         self.assertEqual(inputs["study_title"], topic["title"])
@@ -95,6 +98,31 @@ class ResearchTests(unittest.TestCase):
         self.assertIn(item[BY_ID["theorist"].body], study["messages"][0]["text"])
         self.assertEqual(item["evidence"], study["messages"][0]["evidence"])
         self.assertEqual(study["messages"][0]["run"], run["id"])
+        self.assertEqual([m["text"].splitlines()[0] for m in study["messages"]], [
+            "Provisional explanations", "Negative-case checks", "Follow-up designs",
+        ])
+        self.assertIsNone(run["review"])
+        follow = StudyAPI(self.store, self.model).action(
+            ["api", "studies", topic["id"], "runs", run["id"], "follow-up"], {"title": "Next question"}
+        )
+        child = self.store.get(follow["id"])
+        self.assertIn(item["mechanism"], child["parent"]["interpretation"])
+        self.assertIn("Interpretation (Abductive theorist)", report(child))
+
+    def test_open_continues_completed_legacy_topic_from_its_saved_outputs_once(self):
+        rid = self.engine.start(self.sid, "theorist")
+        with self.store.edit(self.sid) as study:
+            run, = study["runs"]
+            run["topic_start"] = True
+            previous = run["outputs"]
+        self.model.calls.clear()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            list(pool.map(self.engine.begin_topic, [self.sid, self.sid]))
+        self.engine.begin_topic(self.sid)
+        run, = self.store.get(self.sid)["runs"]
+        self.assertEqual((run["id"], run["status"], run["target"]), (rid, "complete", "team"))
+        self.assertCountEqual([name for name, _ in self.model.calls], ["curator", "critic", "designer"])
+        self.assertEqual(previous, {name: run["outputs"][name] for name in previous})
 
     def test_chat_handoffs_review_and_export(self):
         self.engine.chat(self.sid, "Run the full team on the study.")

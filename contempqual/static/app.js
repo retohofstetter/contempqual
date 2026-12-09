@@ -374,7 +374,7 @@ function render() {
       figure() +
       `<div class="section-bar"><h2 class="section-title">The five recommendations</h2></div><div class="col">${w.framework.map((f, i) => `<button class="panel framework-row" data-act="pillar" data-index="${i}"><span class="number">${String(i + 1).padStart(2, "0")}</span><div><strong>${esc(f.title)}</strong><p>${esc(f.purpose)}</p></div>${icon("chev")}</button>`).join("")}</div>`;
   if (state.view === "journal")
-    content = `${s.parent ? `<div class="notice">Continues ${w.studies.some((entry) => entry.id === s.parent.id) ? button(s.parent.title, "study", null, "linkbtn", `data-id="${esc(s.parent.id)}"`) : esc(s.parent.title)}<br>${esc(s.parent.interpretation)}</div>` : ""}<h2 class="section-title">Agent runs</h2><div class="run-list">${runList()}</div><div class="section-bar"><h2 class="section-title">Decision log</h2></div><div class="panel">${[
+    content = `${s.parent ? `<div class="notice">Continues ${w.studies.some((entry) => entry.id === s.parent.id) ? button(s.parent.title, "study", null, "linkbtn", `data-id="${esc(s.parent.id)}"`) : esc(s.parent.title)}<br>${esc(s.parent.interpretation_author || "Researcher")} · ${esc(s.parent.interpretation)}</div>` : ""}<h2 class="section-title">Agent runs</h2><div class="run-list">${runList()}</div><div class="section-bar"><h2 class="section-title">Decision log</h2></div><div class="panel">${[
       ...s.journal,
     ]
       .reverse()
@@ -448,7 +448,7 @@ function showAgent(id) {
   const r = state.study?.runs.findLast((r) => r.outputs[id]);
   dialog(
     a.name,
-    `<span class="eyebrow">${esc(a.artifact)}</span><p>${esc(a.task)}</p><h3>Framework recommendation</h3><p>${esc(f.title)}</p><h3>Inputs</h3><p>${esc(["Study question", id === "curator" ? "Available sources" : "Source corpus", ...a.parents.map((k) => agent(k).artifact), ...(id === "designer" ? ["Researcher’s reviewed interpretation"] : [])].join(" · "))}</p>${r ? `<h3>Latest output</h3>${items(a, r)}` : ""}<div class="form-end">${!state.study ? "" : id === "designer" ? button("Inspect runs", "view", "journal", "button", 'data-view="journal"') : button("Commission agent", "commission", "arrow", "button primary", `data-id="${id}"`)}</div>`,
+    `<span class="eyebrow">${esc(a.artifact)}</span><p>${esc(a.task)}</p><h3>Framework recommendation</h3><p>${esc(f.title)}</p><h3>Inputs</h3><p>${esc(["Study question", id === "curator" ? "Available sources" : "Source corpus", ...a.parents.map((k) => agent(k).artifact), ...(id === "designer" ? ["Researcher interpretation (when supplied)"] : [])].join(" · "))}</p>${r ? `<h3>Latest output</h3>${items(a, r)}` : ""}<div class="form-end">${!state.study ? "" : id === "designer" ? button("Inspect runs", "view", "journal", "button", 'data-view="journal"') : button("Commission agent", "commission", "arrow", "button primary", `data-id="${id}"`)}</div>`,
   );
 }
 function items(a, r) {
@@ -468,7 +468,7 @@ function showRun(id) {
     ${Object.keys(r.outputs)
       .map(
         (id) =>
-          `<details ${id === "critic" && r.status === "review" ? "open" : ""}><summary>${esc(agent(id).name)} · ${esc(agent(id).artifact)}</summary><p class="micro muted">${esc(r.outputs[id].model)} · ${stamp(r.outputs[id].at)}</p>${items(agent(id), r)}</details>`,
+          `<details ${(id === "critic" && r.status === "review") || (id === "designer" && r.status === "complete") ? "open" : ""}><summary>${esc(agent(id).name)} · ${esc(agent(id).artifact)}</summary><p class="micro muted">${esc(r.outputs[id].model)} · ${stamp(r.outputs[id].at)}</p>${items(agent(id), r)}</details>`,
       )
       .join("")}
     ${r.review ? `<h3>Researcher interpretation</h3><p>${esc(r.review.interpretation)}</p>` : ""}<div class="form-end">${r.status === "review" ? button("Review interpretation", "review", null, "button primary", `data-id="${r.id}"`) : r.status === "failed" ? button("Resume run", "retry", null, "button", `data-id="${r.id}"`) : r.status === "running" ? button("Refresh progress", "reload-run", null, "smallbtn", `data-id="${r.id}"`) : ""}</div>`,
@@ -577,7 +577,7 @@ async function clickAction(el) {
     return form(
       "Start a follow-up study",
       input("Title of the new study", "title", 140) +
-        `<p class="micro muted">The new study inherits the reviewed interpretation and this research design. Add its own evidence when collected.</p>`,
+        `<p class="micro muted">The new study carries forward the interpretation and the selected research design. Add its own evidence when collected.</p>`,
       "Create follow-up",
       "follow",
       `data-id="${id}" data-index="${idx}"`,

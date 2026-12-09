@@ -79,7 +79,7 @@ TEAM = [
         "Follow-up designs",
         "question",
         "design",
-        "Use the researcher's reviewed interpretation and negative-case analysis to propose one feasible follow-up. Specify the progression (phenomenon, vantage point, or method), sampling, evidence to collect, and what observation would distinguish explanations. Consider an experiment or quantitative follow-up when appropriate.",
+        "Use the provisional explanation, sampling plan and negative-case analysis to propose one feasible follow-up. If a researcher has supplied a reviewed interpretation, use it. Otherwise treat the explanation as an unreviewed conjecture. Specify the progression (phenomenon, vantage point, or method), sampling, evidence to collect, and what observation would distinguish explanations. Consider an experiment or quantitative follow-up when appropriate.",
         ("curator", "theorist", "critic"),
     ),
 ]

@@ -9,7 +9,7 @@ from http import HTTPStatus
 from pathlib import Path
 from wsgiref.simple_server import make_server
 
-from .agents import FRAMEWORK, TEAM
+from .agents import BY_ID, FRAMEWORK, TEAM
 from .engine import Conflict, Engine, run_by_id
 from .provider import Model, ModelError
 from .store import CORPUS_LIMIT, SOURCE_LIMIT, Sessions, add_source, event, new_study
@@ -55,7 +55,7 @@ def report(s):
     if s["parent"]:
         lines += [
             "Earlier study: " + s["parent"]["title"],
-            "Reviewed interpretation: " + s["parent"]["interpretation"],
+            "Interpretation (" + s["parent"].get("interpretation_author", "Researcher") + "): " + s["parent"]["interpretation"],
             "",
         ]
     lines += ["## Source register", ""]
@@ -72,7 +72,7 @@ def report(s):
             "",
             "Research question: " + r["question"],
             "",
-            "Researcher focus: " + r["focus"],
+            ("Automatic topic focus: " if r.get("topic_start") else "Researcher focus: ") + r["focus"],
         ]
         for role in TEAM:
             out = r["outputs"].get(role.id)
@@ -274,11 +274,18 @@ class StudyAPI:
                 if type(index) is not int or not 0 <= index < len(items):
                     raise ValueError("Select a follow-up design.")
                 plan = items[index]
+                review = r["review"]
+                if review:
+                    interpretation = review["interpretation"]
+                else:
+                    theory = r["outputs"]["theorist"]["result"]["items"]
+                    interpretation = "\n\n".join(item["explanation"] + "\n" + item["mechanism"] for item in theory)
                 parent = {
                     "id": sid,
                     "title": s["title"],
                     "run": rid,
-                    "interpretation": r["review"]["interpretation"],
+                    "interpretation": interpretation,
+                    "interpretation_author": review["author"] if review else BY_ID["theorist"].name,
                     "plan": plan,
                 }
                 child = new_study(field(data, "title", 140), plan["question"], parent)
