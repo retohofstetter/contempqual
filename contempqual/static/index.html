@@ -11,26 +11,11 @@
     <script defer src="/app.js"></script>
   </head>
   <body>
-    <main id="session-home" class="session-home">
-      <div class="session-card">
-        <div class="brand"><img src="/mark.svg" alt="">ContempQual</div>
-        <h1>Research sessions</h1>
-        <p>Start a workspace for your qualitative studies. Save its session ID to return to your sources and research journal.</p>
-        <button type="button" class="button primary" data-act="new-session">New session</button>
-        <form id="open-session">
-          <label class="formfield">Session ID<input name="session" required spellcheck="false" autocapitalize="none" autocomplete="off"></label>
-          <button type="submit" class="button">Open session</button>
-        </form>
-        <p id="session-error" class="form-error" role="alert"></p>
-      </div>
-    </main>
-    <div id="workspace" hidden>
-    <aside id="sidebar"></aside>
+    <aside id="sidebar"><a class="brand" href="/" aria-label="ContempQual home"><img src="/mark.svg" alt="">ContempQual</a></aside>
     <main>
       <header id="topbar"></header>
-      <div id="page" class="page"></div>
+      <div id="page" class="page"><div class="page-head"><h1>Research desk</h1></div></div>
     </main>
-    </div>
     <dialog id="modal"><div class="dialog-body" id="dialog-body"></div></dialog>
     <div id="toast" role="status"></div>
   </body>
