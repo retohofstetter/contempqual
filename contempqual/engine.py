@@ -35,6 +35,15 @@ def notes(run):
     return {key: value["result"] for key, value in run["outputs"].items()}
 
 
+def topic_message(run, agent):
+    items = run["outputs"][agent.id]["result"]["items"]
+    return {
+        "role": "assistant", "at": now(), "run": run["id"],
+        "text": agent.artifact + "\n\n" + "\n\n".join(item[agent.heading] + "\n" + item[agent.body] for item in items),
+        "evidence": [cite for item in items for cite in item["evidence"]],
+    }
+
+
 def commission(s, target, focus):
     run = {
         "id": uid("run"),
@@ -80,6 +89,9 @@ Do not require an interview upload. If analysis is already running, discuss its 
 Use review for a request to approve or revise an interpretation or design a next study after critique. Approval is recorded in the review form.
 The backend performs actions; never claim a task has finished or a review has been saved.
 Focus is a brief tailored instruction for delegated work. Use an empty focus for discussion. For routing actions, return an empty evidence list and no empirical claims. Only the discuss action needs a conversational answer.
+For discuss, suggest two distinct next requests the researcher could send in one click. Phrase each as a short
+question or instruction in the researcher's language, grounded in this exchange, study or specialist outputs.
+Keep each under 120 characters. For routing actions return an empty suggestions array.
 For any empirical statement in your reply, cite a short exact excerpt using its source ID. Clearly identify fiction and conjecture.
 Do not invent outputs, quotations, participants, or research literature. Reply in at most 90 words."""
 CHAT_SCHEMA = obj(
@@ -89,6 +101,7 @@ CHAT_SCHEMA = obj(
         "focus": TEXT,
         "reply": TEXT,
         "evidence": CITATIONS,
+        "suggestions": {"type": "array", "items": TEXT},
     }
 )
 
@@ -102,16 +115,23 @@ class Engine:
         if not self.model.ready:
             raise ModelError("Connect a model provider to run the agents.")
 
-    def begin_topic(self, sid):
+    def begin_topic(self, sid, *, start_followup=False):
         if not self.model.ready:
             return
         with self.store.edit(sid) as study:
-            if study["demo"] or study["parent"] or study["chat_busy"]:
+            if study["demo"] or (study["parent"] and not start_followup) or study["chat_busy"]:
                 return
-            if any(r["target"] != "curator" or r["status"] == "running" for r in study["runs"]):
+            if any(r["status"] == "running" for r in study["runs"]):
                 return
-            run = commission(study, "theorist", TOPIC_FOCUS)
-            run["topic_start"] = True
+            run = next((r for r in reversed(study["runs"]) if r["target"] != "curator"), None)
+            if run is None:
+                run = commission(study, "team", TOPIC_FOCUS)
+                run["topic_start"] = True
+            elif run.get("topic_start") and run["target"] == "theorist" and run["status"] == "complete":
+                run.update(target="team", status="running")
+                event(study, "Orchestrator", "Continued the initial analysis from its saved provisional explanation.")
+            else:
+                return
         background(self.work, sid, run["id"])
 
     def start(self, sid, target="team", focus="", from_chat=False):
@@ -134,6 +154,8 @@ class Engine:
             if r["status"] != "failed" or any(x["status"] == "running" for x in s["runs"]):
                 raise Conflict("Only an idle, failed run can be resumed.")
             r.update(status="running", error="", active=[])
+            if r.get("topic_start"):
+                r["target"] = "team"
             event(s, "Researcher", "Resumed the interrupted run.")
         background(self.work, sid, rid)
 
@@ -185,7 +207,11 @@ class Engine:
             if r.get("needs_web_sources"):
                 self.collect_web_sources(sid, rid)
                 r = run_by_id(self.store.get(sid), rid)
-            target = "designer" if r["review"] else ("critic" if r["target"] == "team" else r["target"])
+            target = r["target"]
+            if r.get("topic_start") or r["review"]:
+                target = "designer"
+            elif target == "team":
+                target = "critic"
             required = set()
 
             def include(role):
@@ -215,13 +241,12 @@ class Engine:
                     else BY_ID[target].artifact + " ready to inspect."
                 )
                 event(s, "Orchestrator", msg)
-                reply = {"role": "assistant", "text": msg, "at": now(), "run": rid}
                 if r.get("topic_start"):
-                    role = BY_ID[target]
-                    items = r["outputs"][target]["result"]["items"]
-                    reply["text"] = "\n\n".join(item[role.heading] + "\n" + item[role.body] for item in items)
-                    reply["evidence"] = [cite for item in items for cite in item["evidence"]]
-                s["messages"].append(reply)
+                    reply = topic_message(r, BY_ID[target])
+                    reply["text"] += "\n\nAnalysis complete. Open this run to start a linked study from a proposed design."
+                    s["messages"].append(reply)
+                else:
+                    s["messages"].append({"role": "assistant", "text": msg, "at": now(), "run": rid})
         except Exception as exc:
             message = (
                 str(exc) if isinstance(exc, (ModelError, ValueError)) else "The research run was interrupted."
@@ -243,7 +268,7 @@ class Engine:
             "sources": r["sources"],
             "handoffs": {key: r["outputs"][key]["result"] for key in agent.parents},
         }
-        if agent.id == "designer":
+        if agent.id == "designer" and r["review"]:
             data["reviewed_interpretation"] = r["review"]
         messages = inputs(COMMON + "\nYour assignment as " + agent.name + ": " + agent.instructions, data)
         for attempt in range(2):
@@ -281,6 +306,8 @@ class Engine:
                 if agent.id in current["active"]:
                     current["active"].remove(agent.id)
                 event(s, agent.name, "Delivered " + agent.artifact.lower() + ".")
+                if current.get("topic_start") and agent.id in ("theorist", "critic"):
+                    s["messages"].append(topic_message(current, agent))
             return
 
     def chat(self, sid, message):
@@ -332,6 +359,11 @@ class Engine:
                     trace.update(meta, response=answer)
                     check_evidence(answer["evidence"], s["sources"], required=False)
                 reply.update(text=answer["reply"], evidence=answer["evidence"])
+                suggestions = answer.get("suggestions")
+                if isinstance(suggestions, list):
+                    reply["suggestions"] = list(dict.fromkeys(
+                        text.strip() for text in suggestions if isinstance(text, str) and 0 < len(text.strip()) <= 160
+                    ))[:2]
             elif action == "review" or (action == "delegate" and answer["specialist"] == "designer"):
                 if r and r["status"] == "review":
                     reply.update(
