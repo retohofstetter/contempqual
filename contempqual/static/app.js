@@ -27,25 +27,39 @@ const stamp = (at) =>
 const apiRoot = () => "/api/studies/" + state.study.id;
 let sessionId = new URLSearchParams(location.hash.slice(1)).get("session");
 const validSessionId = /^[a-f0-9]{32}$/;
-async function apiFetch(path, data, selectedSession = sessionId) {
+async function apiFetch(path, data) {
   const headers = {};
-  if (selectedSession && path !== "/api/sessions")
-    headers["X-CQ-Session"] = selectedSession;
+  if (sessionId && path !== "/api/sessions")
+    headers["X-CQ-Session"] = sessionId;
   const options = { headers };
   if (data !== undefined) {
     options.method = "POST";
     headers["Content-Type"] = "application/json";
     options.body = JSON.stringify(data);
   }
-  const response = await fetch(path, options);
+  const response = await fetch(path, options).catch(() => {
+    throw new Error(
+      "Cannot reach ContempQual. Check your connection and try again.",
+    );
+  });
   if (!response.ok) {
-    const result = await response.json();
-    throw Error(result.error || `Request failed (${response.status})`);
+    const result = await response.json().catch(() => null);
+    const error = new Error(
+      result?.error ||
+        "ContempQual is temporarily unavailable. Please try again.",
+    );
+    error.status = response.status;
+    throw error;
   }
   return response;
 }
 async function request(path, data) {
-  return (await apiFetch(path, data)).json();
+  const response = await apiFetch(path, data);
+  return response.json().catch(() => {
+    throw new Error(
+      "ContempQual could not confirm the request. Please try again.",
+    );
+  });
 }
 function openSession(id) {
   if (!validSessionId.test(id)) throw Error("Enter a valid session ID.");
@@ -55,57 +69,8 @@ function openSession(id) {
 }
 window.addEventListener("hashchange", () => location.reload());
 window.addEventListener("pageshow", (event) => {
-  if (event.persisted && !sessionId) location.reload();
+  if (event.persisted) location.reload();
 });
-
-function rememberSession(id) {
-  try {
-    localStorage.setItem("cq-session-" + id, "1");
-  } catch {
-    /* The session link also works when browser storage is unavailable. */
-  }
-}
-
-function rememberedIds(storageName, prefix) {
-  try {
-    return Object.keys(window[storageName])
-      .filter((key) => key.startsWith(prefix))
-      .map((key) => key.slice(prefix.length))
-      .filter((id) => validSessionId.test(id));
-  } catch {
-    return [];
-  }
-}
-
-async function sessionDirectory() {
-  const listed = await request("/api/sessions");
-  // Older clients kept just the selected study in the tab, keyed by its session ID.
-  const known = new Set([
-    ...rememberedIds("localStorage", "cq-session-"),
-    ...rememberedIds("sessionStorage", "cq-study-"),
-  ]);
-  for (const { id } of listed) known.delete(id);
-  const local = await Promise.all(
-    Array.from(known, async (id) => {
-      try {
-        const response = await apiFetch("/api/workspace", undefined, id);
-        const workspace = await response.json();
-        rememberSession(id);
-        return {
-          id,
-          name:
-            workspace.session_name ||
-            workspace.studies[0]?.title ||
-            "Session " + id.slice(0, 8),
-          local: true,
-        };
-      } catch {
-        return null;
-      }
-    }),
-  );
-  return [...local.filter(Boolean), ...listed];
-}
 let toastTimer;
 function toast(text) {
   $("toast").textContent = text;
@@ -129,13 +94,12 @@ const area = (label, name, max, value = "", required = true) =>
   `<label class="formfield">${label}<textarea name="${name}" maxlength="${max}" ${required ? "required" : ""}>${esc(value)}</textarea></label>`;
 function sessionPicker(sessions) {
   const rows = sessions.map(
-    ({ id, name, local }) =>
-      `<a class="session-row" href="#session=${esc(id)}"><strong>${esc(name)}</strong><span>${local ? "Saved in this browser · " : ""}${id === sessionId ? "Current" : "Join"} ${icon("chev")}</span></a>`,
+    ({ id, name }) =>
+      `<a class="session-row" href="#session=${esc(id)}"><strong>${esc(name)}</strong><span>${id === sessionId ? "Current" : "Open"} ${icon("chev")}</span></a>`,
   );
   return `<form class="create-session" id="create-session"><label class="formfield">Session name<input name="name" placeholder="Name your session" maxlength="80"></label><button type="submit" class="button primary">Create session</button></form>
-    <p class="micro muted">New sessions are public. Anyone can join and edit their studies.</p>
-    <h3>Join a session</h3>${rows.length ? `<div class="directory-list">${rows.join("")}</div>` : "<p class='muted'>No sessions listed yet.</p>"}
-    <details><summary>Open by session ID</summary><form id="open-session"><label class="formfield">Session ID<input name="session" required spellcheck="false" autocapitalize="none"></label><button type="submit" class="smallbtn">Open session</button></form></details>`;
+    <p class="micro muted">Your studies are accessible only during this browser session.</p>
+    ${rows.join("")}`;
 }
 function fieldSelect(label, name, options, selected = "", required = true) {
   return `<label class="formfield">${label}<select name="${name}" ${required ? "required" : ""}>${options
@@ -145,14 +109,6 @@ function fieldSelect(label, name, options, selected = "", required = true) {
     })
     .join("")}</select></label>`;
 }
-const stepButton = (label, id, symbol) =>
-  button(
-    label,
-    "select",
-    symbol,
-    "nav-item",
-    `data-id="${id}" ${state.step === id ? 'aria-current="step"' : ""}`,
-  );
 const ongoing = () => state.study?.runs.find((r) => r.status === "running");
 let menuOpener;
 function openMenu(opener) {
@@ -182,9 +138,6 @@ function navigation() {
       <span class="number">${index + 1}</span><span><strong>${esc(a.name)}</strong><small>${esc(a.stage)}</small></span>
       ${active ? icon("clock") : done ? icon("check") : ""}</button>`;
   }
-  if (s)
-    html += `<details class="tools" ${w.tools.some((a) => a.id === state.step) ? "open" : ""}>
-    <summary>Study tools</summary>${w.tools.map((a) => stepButton(a.name, a.id, a.id)).join("")}</details>`;
   $("sidebar").innerHTML =
     `<div class="brandrow"><a href="/" class="brand">ContempQual</a>${button("", "menu", "close", "iconbtn mobile", 'aria-label="Close menu"')}</div><nav aria-label="Research steps">${html}</nav>`;
   if (menuOpener) $("sidebar").querySelector("[data-act=menu]").focus();
@@ -217,12 +170,11 @@ function setup() {
     ${area("Source text (optional)", "material", 18000, "", false)}
     <div class="pair">${fieldSelect("Source type", "kind", w.kinds, "Document")}${fieldSelect("Provenance", "provenance", w.provenance)}</div>
     <details><summary>Researcher role</summary>${fieldSelect("Role", "researcher_role", w.roles)}</details>
-    <div class="end"><span class="muted">${sessionId ? (w.session_name ? "Anyone in this public session can read and edit the study." : "Shared by session link.") : "Creates a public session. Anyone can read and edit the study."}</span><button class="button primary" type="submit">${sessionId ? "Save study" : "Create public study"} ${icon("arrow")}</button></div>
-  </form>
-  ${!sessionId ? button("Join an existing session", "session", "folder", "plain") : ""}`;
+    <div class="end"><span class="muted">Private to this browser session.</span><button class="button primary" type="submit">${sessionId ? "Save study" : "Create study"} ${icon("arrow")}</button></div>
+  </form>`;
 }
 function sourceRow(src) {
-  return `<button type="button" class="row" data-act="source" data-id="${src.id}"><span class="tag">${src.id}</span><span><strong>${esc(src.title)}</strong><small>${esc(src.kind)} · ${esc(src.provenance)}</small></span>${icon("chev")}</button>`;
+  return `<button type="button" class="row" data-act="source" data-id="${src.id}"><span class="tag">${src.id}</span><span><strong>${esc(src.title)}</strong><small>${esc(src.kind)}, ${esc(src.provenance)}</small></span>${icon("chev")}</button>`;
 }
 function material() {
   const s = state.study,
@@ -231,7 +183,7 @@ function material() {
   <div class="actions">${button("Edit question", "question", "journal")}${button(s.researcher_role, "role", "team")}</div>
   ${
     s.parent
-      ? `<details><summary>Previous study · ${esc(s.parent.title)}</summary>
+      ? `<details><summary>Previous study (${esc(s.parent.title)})</summary>
     <p>${esc(s.parent.interpretation)}</p><p>${esc(s.parent.plan?.design)}</p>
     ${button("Open previous study", "study", "link", "plain", `data-id="${s.parent.id}"`)}</details>`
       : ""
@@ -242,6 +194,7 @@ function material() {
     ${area("Add information about the phenomenon", "text", 18000)}
     <div class="pair">${input("Source title", "title", 140)}<label class="formfield">Source type<select name="kind">${w.kinds.map((k) => `<option>${esc(k)}</option>`).join("")}<option disabled>Voice (planned)</option><option disabled>Video (planned)</option></select></label></div>
     <div class="pair">${fieldSelect("Provenance", "provenance", w.provenance)}<label class="formfield">Context or origin (optional)<input name="context" maxlength="600"></label></div>
+    <div class="form-error" role="alert"></div>
     <div class="end"><span class="muted">${18000 - s.sources.reduce((n, x) => n + x.text.length, 0)} characters available</span><button class="button primary" type="submit">${icon("plus")} Add source</button></div>
   </form></details>
   ${s.sources.length ? `<div class="end"><span class="muted">Choose any agent to start.</span>${button("Select agent", "menu", "menu", "button mobile")}</div>` : ""}`;
@@ -250,7 +203,7 @@ function runLabel(r) {
   const title = agent(r.target)?.name || "Research team";
   return [title, r.direction, stamp(r.at), r.id.slice(-5)]
     .filter(Boolean)
-    .join(" · ");
+    .join(", ");
 }
 function eligible(a) {
   return state.study.runs
@@ -296,8 +249,8 @@ function inputFields(a) {
     fields += `<label class="choice"><input type="checkbox" name="search"> Search public pages for excerpts using the study title and question</label>`;
   if (a.id === "theorist") {
     fields += `<div class="pair">${fieldSelect("Direction", "direction", [
-      ["Divergence", "Divergence · seek rivals"],
-      ["Convergence", "Convergence · combine accounts"],
+      ["Divergence", "Divergence (seek rivals)"],
+      ["Convergence", "Convergence (combine accounts)"],
     ])}
       <label class="formfield">Enabling theory (optional)<input name="lens" maxlength="1000" placeholder="Phenomenon-centered by default" value="${esc(s.method.lens)}"></label></div>`;
   }
@@ -350,13 +303,13 @@ function selfChecks(rounds) {
     ${Object.entries(round.checks)
       .map(
         ([skill, check]) =>
-          `<p><strong>${esc(skill)} · ${esc(check.decision)}</strong><br>${esc(check.reason)}</p>`,
+          `<p><strong>${esc(skill)} (${esc(check.decision)})</strong><br>${esc(check.reason)}</p>`,
       )
       .join("")}`,
     )
     .join("");
   return `<details class="checks">
-    <summary>${summary} · ${rounds.length === 1 ? "1 round" : "2 rounds"}</summary>${checks}</details>`;
+    <summary>${summary} (${rounds.length === 1 ? "1 round" : "2 rounds"})</summary>${checks}</details>`;
 }
 function runOutput(r) {
   const outputs = Object.entries(r.outputs)
@@ -377,12 +330,12 @@ function runOutput(r) {
       );
     })
     .join("");
-  return `<div class="result"><div class="muted">${esc(runLabel(r))} · ${esc(runStatus(r))}</div><p>${esc(r.question)}</p>
-    ${r.method?.lens && !["induction", "evidence"].includes(r.target) ? `<p>Lens · ${esc(r.method.lens)}</p>` : ""}
-    ${r.focus ? `<p>Researcher input · ${esc(r.focus)}</p>` : ""}
+  return `<div class="result"><div class="muted">${esc(runLabel(r))} (${esc(runStatus(r))})</div><p>${esc(r.question)}</p>
+    ${r.method?.lens && !["induction", "evidence"].includes(r.target) ? `<p><strong>Lens</strong><br>${esc(r.method.lens)}</p>` : ""}
+    ${r.focus ? `<p><strong>Researcher input</strong><br>${esc(r.focus)}</p>` : ""}
     ${r.session ? button("Inspect input result", "run", "link", "plain", `data-id="${r.session}"`) : ""}
-    ${r.target === "twin" ? "<p><strong>Simulated response · Pilot only</strong></p>" : ""}
-    ${r.review ? `<p>Researcher interpretation · ${esc(r.review.interpretation)}</p>` : ""}
+    ${r.target === "twin" ? "<p><strong>Simulated response (pilot only)</strong></p>" : ""}
+    ${r.review ? `<p><strong>Researcher interpretation</strong><br>${esc(r.review.interpretation)}</p>` : ""}
     ${r.error ? `<p role="alert">${esc(r.error)}</p>${r.manual && !ongoing() ? button("Retry this agent", "retry", "arrow", "button", `data-id="${r.id}"`) : ""}` : ""}
     ${selfChecks(r.rounds)}
     ${outputs}
@@ -398,16 +351,16 @@ function agentPanel(a) {
   const skills = Object.entries(a.skills);
   const info = skills.length
     ? `<details class="skills"><summary>Skills &amp; self-check</summary>
-    ${skills.map(([skill, instruction]) => `<p><strong>${esc(skill)}</strong> · ${esc(instruction)}</p>`).join("")}
+    ${skills.map(([skill, instruction]) => `<p><strong>${esc(skill)}</strong><br>${esc(instruction)}</p>`).join("")}
     <small>This agent checks its draft against each skill. It can revise once and flags any remaining concerns for you.</small></details>`
     : "";
   return `${header(a.stage, a.name, a.task)}${info}
-   ${busy ? `<p class="working" role="status">${icon("clock")} ${esc(agent(busy.target)?.name)} · ${esc(busy.phase || "Working")}…</p>` : `<form class="sheet" data-form="runs">${inputFields(a)}</form>`}
+   ${busy ? `<p class="working" role="status">${icon("clock")} <strong>${esc(agent(busy.target)?.name)}</strong> ${esc(busy.phase || "Working")}…</p>` : `<form class="sheet" data-form="runs">${inputFields(a)}</form>`}
    ${results.length ? `<h2>Results</h2>${results.map((r, i) => (i === 0 ? runOutput(r) : runRow(r))).join("")}` : ""}`;
 }
 function runRow(r) {
   return button(
-    runLabel(r) + " · " + runStatus(r),
+    `${runLabel(r)} (${runStatus(r)})`,
     "run",
     "journal",
     "row",
@@ -444,7 +397,7 @@ function journal() {
     .reverse()
     .map(
       (e) =>
-        `<p><small>${stamp(e.at)} · ${esc(e.actor)}</small>${esc(e.text)}</p>`,
+        `<p><small>${stamp(e.at)}, ${esc(e.actor)}</small>${esc(e.text)}</p>`,
     )
     .join("")}`,
   );
@@ -472,7 +425,10 @@ async function refresh(poll = false) {
 }
 document.addEventListener("input", (event) => {
   const form = event.target.closest("#page form");
-  if (form) form.dataset.edited = "true";
+  if (form) {
+    form.dataset.edited = "true";
+    delete form.dataset.requestId;
+  }
 });
 async function clickAction(el) {
   const { act, id, quote, index } = el.dataset;
@@ -495,21 +451,8 @@ async function clickAction(el) {
   }
   if (act === "framework") framework();
   if (act === "journal") journal();
-  if (act === "session") {
-    const sessions = await sessionDirectory();
-    const publish =
-      sessionId && !w.session_name
-        ? `<form id="publish-session">${input("Public session name", "name", 80)}<button class="button">List publicly</button></form>`
-        : "";
-    dialog(
-      "Research sessions",
-      `${sessionId ? button("Copy session link", "copy", "link") + publish : ""}${sessionPicker(sessions)}`,
-    );
-  }
-  if (act === "copy") {
-    await navigator.clipboard.writeText(location.href);
-    toast("Session link copied.");
-  }
+  if (act === "session")
+    dialog("Your sessions", sessionPicker(await request("/api/sessions")));
   if (act === "studies") {
     const current = await request("/api/workspace");
     dialog(
@@ -560,7 +503,7 @@ async function clickAction(el) {
           esc(src.text.slice(pos + quote.length));
     dialog(
       src.title,
-      `<p>${esc(src.kind)} · ${esc(src.provenance)}</p><p>${esc(src.context)}</p>${src.url ? `<a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">Original page</a>` : ""}<p class="preserve">${content}</p>`,
+      `<p>${esc(src.kind)}, ${esc(src.provenance)}</p><p>${esc(src.context)}</p>${src.url ? `<a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">Original page</a>` : ""}<p class="preserve">${content}</p>`,
     );
   }
   if (act === "run")
@@ -620,7 +563,7 @@ document.addEventListener("change", (e) => {
   if (e.target.name !== "session" || !$("input-summary")) return;
   const r = state.study.runs.find((x) => x.id === e.target.value);
   $("input-summary").innerHTML = r
-    ? `${esc(r.question)} · ${r.source_ids.length} original sources ${button("Inspect result", "run", "link", "plain", `data-id="${r.id}"`)}
+    ? `${esc(r.question)}<br>${r.source_ids.length} original sources ${button("Inspect result", "run", "link", "plain", `data-id="${r.id}"`)}
        ${needsReview(r.rounds) ? "<strong>Review the open concerns in this result.</strong>" : ""}`
     : "";
 });
@@ -628,11 +571,6 @@ async function submit(f) {
   const fields = new FormData(f),
     data = Object.fromEntries(fields);
   const type = f.dataset.form;
-  if (f.id === "open-session") return openSession(data.session.trim());
-  if (f.id === "publish-session") {
-    await request("/api/sessions/publish", data);
-    return location.reload();
-  }
   if (f.id === "create-session")
     return openSession((await request("/api/sessions", data)).id);
   if (type === "new") {
@@ -642,7 +580,6 @@ async function submit(f) {
         throw Error("Enter a study title and question.");
       const created = await request("/api/sessions", { name });
       sessionId = created.id;
-      rememberSession(sessionId);
       history.replaceState(null, "", "#session=" + sessionId);
       state.workspace.session_name = name;
     }
@@ -659,7 +596,23 @@ async function submit(f) {
     data.consent = fields.has("consent");
     data.search = fields.has("search");
   }
-  await request(apiRoot() + "/" + type, data);
+  if (type === "sources") {
+    f.dataset.requestId ??= crypto.randomUUID();
+    data.request_id = f.dataset.requestId;
+    f.querySelector(".form-error").textContent = "";
+    const path = apiRoot() + "/sources";
+    try {
+      await request(path, data);
+    } catch (error) {
+      if (error.status && error.status < 500) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      if (!f.isConnected || f.dataset.requestId !== data.request_id) return;
+      await request(path, data);
+    }
+    if (!f.isConnected || f.dataset.requestId !== data.request_id) return;
+  } else {
+    await request(apiRoot() + "/" + type, data);
+  }
   $("modal").close();
   await refresh();
 }
@@ -684,7 +637,6 @@ async function init() {
   state.workspace = w;
   let last;
   if (sessionId) {
-    rememberSession(sessionId);
     try {
       last = sessionStorage.getItem("cq-study-" + sessionId);
     } catch {}
@@ -709,6 +661,10 @@ async function init() {
   }, 1800);
 }
 init().catch((err) => {
+  if (sessionId && err.status === 404) {
+    location.replace(location.pathname + location.search);
+    return;
+  }
   $("page").innerHTML =
     `<p role="alert">${esc(err.message)}</p><a href="/">Return to the workspace</a>`;
 });

@@ -1,11 +1,15 @@
 """Session-based workspace server. Run with python -m contempqual.server."""
 
 import argparse
+import hashlib
 import os
 import json
 import mimetypes
+import re
+import secrets
 from dataclasses import asdict
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 from wsgiref.simple_server import make_server
 
@@ -52,6 +56,7 @@ def summary(s):
 
 
 def public_study(s):
+    s.pop("source_requests", None)
     for r in s["runs"]:
         r.pop("handoffs", None)
         r["attempt_count"] = len(r.pop("attempts"))
@@ -75,7 +80,7 @@ def report(s):
         ]
     lines += ["## Source register", ""]
     for src in s["sources"]:
-        lines += [f"- {src['id']} · {src['title']} ({src['kind']}, {src['provenance']}). {src['context']}"]
+        lines += [f"- {src['id']} {src['title']} ({src['kind']}, {src['provenance']}). {src['context']}"]
         if src.get("url"):
             lines.append("  " + src["url"])
     for r in s["runs"]:
@@ -83,7 +88,7 @@ def report(s):
             "",
             f"## Run {r['id']}",
             "",
-            f"{r['at']} · {r['status']}",
+            f"{r['at']} ({r['status']})",
             "",
             "Research question: " + r["question"],
             "",
@@ -106,7 +111,7 @@ def report(s):
             out = r["outputs"].get(role.id)
             if not out:
                 continue
-            lines += ["", "### " + role.artifact, "", "Agent: " + role.name + " · " + out["model"]]
+            lines += ["", "### " + role.artifact, "", f"Agent: {role.name} ({out['model']})"]
             for item in out["result"]["items"]:
                 lines += ["", "**" + item[role.heading] + "**", "", item[role.body], ""]
                 lines += [f"> {c['quote']} [{c['source_id']}]" for c in item["evidence"]]
@@ -144,6 +149,22 @@ def response(code, body, mime="application/json", filename=None):
     return code, headers, raw
 
 
+def browser_owner(environ):
+    cookies = SimpleCookie()
+    try:
+        cookies.load(environ.get("HTTP_COOKIE", ""))
+    except CookieError:
+        cookies.clear()
+    token = cookies["cq_browser"].value if "cq_browser" in cookies else ""
+    new_cookie = None
+    if not re.fullmatch(r"[0-9a-f]{64}", token):
+        token = secrets.token_hex(32)
+        new_cookie = f"cq_browser={token}; Path=/; HttpOnly; SameSite=Strict"
+        if os.getenv("RENDER") or environ.get("wsgi.url_scheme") == "https":
+            new_cookie += "; Secure"
+    return hashlib.sha256(token.encode()).hexdigest(), new_cookie
+
+
 class Workspace:
     def __init__(self, sessions, model):
         self.sessions = sessions
@@ -152,18 +173,21 @@ class Workspace:
     def __call__(self, environ, start_response):
         method = environ["REQUEST_METHOD"]
         path = environ.get("PATH_INFO", "/")
+        cookie = None
+        if path.startswith("/api/"):
+            owner, cookie = browser_owner(environ)
         try:
             if path == "/healthz" and method in ("GET", "HEAD"):
                 result = response(200, {"status": "ok"})
             elif path == "/api/sessions" and method == "POST":
                 name = field(read_json(environ), "name", 80, required=False)
-                result = response(201, {"id": self.sessions.create(name).session_id})
+                result = response(201, {"id": self.sessions.create(name, owner=owner).session_id})
             elif path == "/api/sessions" and method in ("GET", "HEAD"):
-                result = response(200, self.sessions.directory())
+                result = response(200, self.sessions.directory(owner))
             elif path == "/api/workspace" and method in ("GET", "HEAD") and not environ.get("HTTP_X_CQ_SESSION"):
                 result = StudyAPI(None, self.model).get(path)
             elif path.startswith("/api/"):
-                store = self.sessions.open(environ.get("HTTP_X_CQ_SESSION", ""))
+                store = self.sessions.open(environ.get("HTTP_X_CQ_SESSION", ""), owner=owner)
                 api = StudyAPI(store, self.model)
                 if method in ("GET", "HEAD"):
                     result = api.get(path)
@@ -187,6 +211,8 @@ class Workspace:
         except ModelError as exc:
             result = response(503, {"error": str(exc)})
         code, headers, body = result
+        if cookie:
+            headers.append(("Set-Cookie", cookie))
         start_response(f"{code} {HTTPStatus(code).phrase}", headers)
         return [b"" if method == "HEAD" else body]
 
@@ -264,9 +290,6 @@ class StudyAPI:
 
     def action(self, path, data):
         store, engine = self.store, self.engine
-        if path == ["api", "sessions", "publish"]:
-            store.publish(field(data, "name", 80))
-            return
         if path[:2] != ["api", "studies"]:
             raise KeyError("Unknown endpoint.")
         if len(path) == 2:
@@ -292,7 +315,7 @@ class StudyAPI:
                 raise ValueError("Choose a researcher role.")
             with store.edit(sid) as study:
                 study["researcher_role"] = role
-                event(study, "Researcher", "Selected role · " + role)
+                event(study, "Researcher", "Selected role " + role)
             return
         if operation == ["method"]:
             name = field(data, "name", 60)
@@ -301,7 +324,7 @@ class StudyAPI:
             lens = field(data, "lens", 1000) if name == METHODS[1] else ""
             with store.edit(sid) as study:
                 study["method"] = {"name": name, "lens": lens}
-                event(study, "Researcher", "Selected " + name + (" · " + lens if lens else ""))
+                event(study, "Researcher", "Selected " + name + (f" ({lens})" if lens else ""))
             return
         if operation == ["question"]:
             question = field(data, "question", 2000)
@@ -319,7 +342,15 @@ class StudyAPI:
             title = field(data, "title", 140)
             body = field(data, "text", CORPUS_LIMIT)
             kind, provenance = source_metadata(data)
+            context = field(data, "context", 600, False)
+            request_id = field(data, "request_id", 64, required=False)
             with store.edit(sid) as s:
+                if request_id and request_id in s.get("source_requests", {}):
+                    saved = s["sources"][s["source_requests"][request_id]]
+                    values = (title, body, kind, provenance, context)
+                    if values != (saved["title"], saved["text"], saved["kind"], saved["provenance"], saved["context"]):
+                        raise Conflict("This submission already saved a different source.")
+                    return saved
                 if (
                     sum(len(x["text"]) for x in s["sources"]) + len(body) > CORPUS_LIMIT
                     or len(s["sources"]) >= SOURCE_LIMIT
@@ -327,7 +358,9 @@ class StudyAPI:
                     raise ValueError(
                         "A study supports up to 24 sources and 18,000 characters of source text."
                     )
-                return add_source(s, title, kind, field(data, "context", 600, False), body, provenance)
+                if request_id:
+                    s.setdefault("source_requests", {})[request_id] = len(s["sources"])
+                return add_source(s, title, kind, context, body, provenance)
         if operation == ["runs"]:
             rid = engine.start(
                 sid,

@@ -168,14 +168,6 @@ summary {
 summary + * {
   margin-top: 14px;
 }
-.tools {
-  border-top: 1px solid var(--line);
-  margin-top: 22px;
-  padding-top: 16px;
-}
-.tools summary {
-  padding: 8px 12px;
-}
 .skills,
 .checks,
 .source-form {

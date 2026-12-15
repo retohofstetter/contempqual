@@ -26,7 +26,9 @@ llama-server -m /path/to/Qwen3-4B-Instruct-2507-Q4_K_M.gguf \
 
 To use OpenAI instead, unset `CQ_MODEL_URL`, supply `OPENAI_API_KEY` in the server environment, and set `CQ_MODEL=gpt-6-astra`. Source texts, study context, and relevant handoffs go to the configured inference provider. With no provider configured, the workspace still supports managing sources and viewing the framework.
 
-The server binds to loopback by default and stores study records in `.data/workspace.sqlite3`. Use `--db` to choose a different location. Run one application process per database. The Research desk opens at the root URL. Join a listed session or choose **Create session** to start an empty shared workspace. Anyone can read and edit listed sessions. Earlier sessions open by ID or link and can be listed from **Sessions**. Legacy demo records are archived in SQLite. The session ID travels in the link fragment and the `X-CQ-Session` request header. The model and database are separate from the source distribution.
+The server binds to loopback by default and stores study records in `.data/workspace.sqlite3`. Use `--db` to choose a different location. Run one application process per database. The Research desk opens at the root URL. Creating a study starts a private session. Use **Sessions** to switch between sessions in the same browser.
+
+Access depends on an HttpOnly session cookie shared by tabs in the same browser profile. SQLite stores its hash. Each request checks ownership before opening the session selected by the URL fragment and `X-CQ-Session` header. Access ends when the browser discards the cookie. Browsers that restore tabs may restore session cookies. Export reports and audits from **Journal** before ending the session.
 
 ## Deploy on Render
 
@@ -34,10 +36,10 @@ The included Render Blueprint defines a single Python web service running Waitre
 
 1. Push this project to the repository root. In the [Render Dashboard](https://dashboard.render.com/), choose **New → Blueprint**, connect the repository, and review the service and disk charges.
 2. Supply a valid `OPENAI_API_KEY` in Render's environment prompt. The default hosted model is `gpt-6-astra`. For a different provider, configure a reachable HTTPS `CQ_MODEL_URL`, model alias, and provider credential before deploying.
-3. Deploy. Render checks `/healthz`. Open the service’s HTTPS URL and join or create a session directly on the Research desk.
+3. Deploy. Render checks `/healthz`. Open the service’s HTTPS URL and create a session directly on the Research desk.
 4. Choose **New study** and enter a research question. Choose a specialist in the left menu and start it with the Run button. Completed agent outputs appear in the research journal. The database lives on the mounted disk across redeploys.
 
-When upgrading a database from the single-user version, its existing studies stay together in a separate session. The service owner can retrieve that session ID from the earliest row of the original database with `SELECT session_id FROM studies ORDER BY rowid LIMIT 1`.
+The upgrade preserves previous public and link-only sessions in SQLite. Those records have no verified owner, so the application excludes them from listings and access by ID.
 
 ## The research framework
 
@@ -53,8 +55,6 @@ Enter a question and record the type and provenance of your material when creati
 4. **Study Design Agent** uses your reading of the evidence to propose a follow-up focused on another facet of the phenomenon, perspective or method. Open the proposal to start a linked study.
 
 Each agent drafts a result, checks it against its own skills and, if needed, revises it once and checks again. A run normally uses two or four model calls. A validation error allows one retry of that call. Select a quotation to verify its context. **Review needed** flags unresolved concerns. **Refine with feedback** starts a new round when you submit your instructions. The previous result stays in **Journal**, along with study history, reports and a JSON audit of prompts, responses and checks.
-
-**Study tools** groups sampling, interview pilots and manuscript drafting. Optional web search sends the title and question to OpenAI and retrieves up to three cited pages through Jina Reader. Digital Twin pilots require a consented US participant interview. Simulated responses are excluded from analysis and writing.
 
 ## Development
 

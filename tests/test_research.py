@@ -65,7 +65,7 @@ class ResearchTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.db = os.path.join(folder.name, "research.sqlite")
-        self.store = Sessions(self.db).create()
+        self.store = Sessions(self.db).create(owner="researcher")
         study = new_study("Household purchases", "How do shoppers choose a gift?")
         add_source(
             study,
@@ -277,7 +277,7 @@ class ResearchTests(unittest.TestCase):
         with self.store.edit(self.sid) as s:
             s["chat_busy"] = True
             s["runs"][0]["status"] = "running"
-        recovered = Sessions(self.db).open(self.store.session_id).get(self.sid)
+        recovered = Sessions(self.db).open(self.store.session_id, owner="researcher").get(self.sid)
         self.assertFalse(recovered["chat_busy"])
         self.assertEqual(recovered["runs"][0]["status"], "failed")
 

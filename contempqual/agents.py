@@ -156,7 +156,7 @@ TEAM = [
         "reading",
         "Apply the exact theory in method.lens. Define a relevant construct, show what it reveals in a passage, where the material resists it and how it might be extended. Distinguish the theoretical reading from observations.",
         ("induction", "contrast", "theorist"),
-        "Stage 2 · Abduction",
+        "Stage 2 (Abduction)",
     ),
     Agent(
         "critic",
@@ -167,7 +167,7 @@ TEAM = [
         "implication",
         "Test the provisional explanation against the entire supplied corpus. Look for a counterexample or a plausible rival reading. Distinguish a documented counterexample from a possible rival and an evidence gap.",
         ("theorist", "lens"),
-        "Stage 2 · Abduction",
+        "Stage 2 (Abduction)",
     ),
     Agent(
         "designer",
