@@ -1,6 +1,6 @@
 # ContempQual
 
-ContempQual is a session-based web workspace for contemporary qualitative consumer research. A conversational orchestrator commissions specialists, passes their outputs to dependent agents, and keeps a record of the evidence and the researcher’s interpretation.
+ContempQual is a session-based web workspace for contemporary qualitative consumer research. The researcher selects one agent at a time, inspects its evidence and chooses which result to carry forward.
 
 ## Run the website
 
@@ -35,36 +35,23 @@ The included Render Blueprint defines a single Python web service running Waitre
 1. Push this project to the repository root. In the [Render Dashboard](https://dashboard.render.com/), choose **New → Blueprint**, connect the repository, and review the service and disk charges.
 2. Supply a valid `OPENAI_API_KEY` in Render's environment prompt. The default hosted model is `gpt-6-astra`. For a different provider, configure a reachable HTTPS `CQ_MODEL_URL`, model alias, and provider credential before deploying.
 3. Deploy. Render checks `/healthz`. Open the service’s HTTPS URL and join or create a session directly on the Research desk.
-4. Choose **New study** and enter a research question. The framework figure highlights active specialists and shows which agents supply their inputs. Completed agent outputs appear in the research journal. The database lives on the mounted disk across redeploys.
+4. Choose **New study** and enter a research question. Choose a specialist in the left menu and start it with the Run button. Completed agent outputs appear in the research journal. The database lives on the mounted disk across redeploys.
 
 When upgrading a database from the single-user version, its existing studies stay together in a separate session. The service owner can retrieve that session ID from the earliest row of the original database with `SELECT session_id FROM studies ORDER BY rowid LIMIT 1`.
 
 ## The research framework
 
-The website’s interactive figure maps the five recommendations in *Contemporary Qualitative Consumer Research: A Forward-Looking Agenda* to seven specialist assignments. The mapping is an implementation choice. AI support and reflexive, rigorous inquiry also operate across the team.
-
-| Recommendation | Specialist | Assignment |
-| --- | --- | --- |
-| Phenomenon-centered discovery | Phenomenon scout | Identify a consequential empirical puzzle. |
-| Phenomenon-centered discovery | Abductive theorist | Develop a provisional explanation from puzzles, passage codes, and case comparisons. |
-| Unstructured, multisource data | Evidence planner | Propose complementary sources, sampling, and collection context. Can work before evidence is available. |
-| Unstructured, multisource data | Case comparator | Identify convergences and differences across cases or sources. |
-| Progressive development across studies | Study designer | Turn a reviewed interpretation and its limitations into a follow-up design. Consider phenomenon, vantage-point, methodological, and mixed-method progression. |
-| Integration of AI into qualitative inquiry | Open coder | Code passages and explain what each code captures. |
-| Flexible, open, rigorous inquiry | Negative-case analyst | Examine the strongest available counterevidence or rival reading. |
+The interactive figure maps the five recommendations in *Contemporary Qualitative Consumer Research: A Forward-Looking Agenda* to specialist assignments. The mapping and two-stage workflow are implementation choices.
 
 ## Working on a study
 
-1. Create a study with a topic and question. Optionally paste an interview, observation, or other empirical material. ContempQual commissions all seven specialists and posts the provisional explanation, negative-case check and follow-up design with exact quotations in chat. Reopening a topic that stopped at its initial explanation continues the same run using its saved outputs.
-   When a study lacks empirical material, the hosted configuration sends its title and question to OpenAI web search. It retrieves up to three cited public pages through Jina Reader and saves only relevant short excerpts verified against the retrieved text, with their page titles, URLs, and timestamps. The source library labels them **Public web excerpt**. If no passage can be verified, resume the run or add your own material and resume. Local inference providers can analyze supplied material. Automatic web discovery requires OpenAI.
-2. Ask the orchestrator to commission an evidence plan. Add text from interviews, observations, diaries, transcripts, or other sources in the source library. Record the source context and provenance. Each study currently supports 24 text sources and 18,000 source characters in total. Audio, images, and video can be represented by researcher-supplied transcripts or descriptions.
-3. Request a single specialist or the full team. For example, ask “Compare the interview and diary for points of disagreement” or “Run the full team and focus on safety-related purchases.” The orchestrator selects an action based on the conversation. The coordinator runs any required upstream specialists and records each handoff.
-4. Inspect the run. Every empirical output must include an exact quote from its named source. Selecting a quote opens its original context. Mechanical matching establishes that the passage exists. The researcher evaluates whether it supports the interpretation.
-5. In an automatic topic run the designer receives the provisional explanation and critique directly. A manually commissioned team run pauses after critique for your interpretation. Select a completed design to open a linked follow-up with its own source library.
-6. Revisit the research question in the research journal as the phenomenon changes. The journal records the previous question, revision, and rationale. Each earlier run retains its original question and corpus.
-7. Export a Markdown report or a JSON audit record. The audit includes the run’s corpus snapshot, model IDs, prompts, schema, outputs, citation validation, and researcher decisions. It contains the supplied source texts.
+1. Enter a phenomenon, question and source text. Record the source type and provenance. A study supports 24 text sources and 18,000 source characters in total. Use **Phenomenon** to add sources, revise the question, change roles or set a method. The Data Collection Agent can plan sampling. Its optional web search sends the title and question to OpenAI and retrieves up to three cited pages through Jina Reader, retaining verified excerpts with URLs.
+2. **Stage 1** starts close to the evidence. The Assumption Agent questions a premise. Coding and Comparison produce passage codes and contrasts. The GGT Agent can develop categories from a selected reading. Run the Induction Agent on the source material or a selected result to develop multiple tentative theories.
+3. **Transition** offers an optional comparison of inductive theories. Choose Divergence to reverse an assumption and generate rival readings, or Convergence to identify shared mechanisms and unresolved differences.
+4. **Stage 2** uses wider theoretical knowledge. Select an induction or comparison result for the Abduction Agent. Inspect revisiting, defamiliarizing and alternative casing separately. The Enabling Lens Agent applies a named theory to a selected result. Each agent runs only on explicit request.
+5. Choose a negative-case check and supply your own interpretation for the Study Design Agent. Opening a proposed follow-up creates a linked study. The Writing Agent drafts selected sections from one analysis session. A Digital Twin pilot requires one consented US participant interview. Simulated outputs are excluded from analysis and writing.
 
-The full team reads the corpus in parallel where assignments are independent. The theorist consumes the scout, coder, and comparator outputs. The negative-case analyst tests the resulting explanation against the corpus. The designer receives the sampling plan, theory, critique, and any researcher review. Failed runs can resume from saved, validated outputs.
+Input results carry forward the original question, source snapshot and prior findings. Select a quotation to inspect its context. Exact matching confirms that a passage exists. The researcher evaluates the interpretation. **Journal** contains results, study history and Markdown or JSON exports. The audit includes source texts, model requests and responses.
 
 ## Development
 
@@ -72,4 +59,4 @@ The full team reads the corpus in parallel where assignments are independent. Th
 python -m unittest discover -s tests -v
 ```
 
-Agent contracts and the five recommendations are in `contempqual/agents.py`. The orchestrator and handoffs are in `engine.py`, inference transport in `provider.py`, persistence in `store.py`, and the HTTP interface in `server.py`. The browser client and framework figure are in `contempqual/static/`.
+Agent contracts and the five recommendations are in `contempqual/agents.py`. Agent execution and selected inputs are in `engine.py`, inference transport in `provider.py`, persistence in `store.py`, and the HTTP interface in `server.py`. The browser client and interactive framework are in `contempqual/static/`.

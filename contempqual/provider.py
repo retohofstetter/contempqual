@@ -32,12 +32,14 @@ class Model:
                 "json_schema": {"name": name, "strict": True, "schema": schema},
             },
         }
+        if name in ("writer", "theorist"):
+            limit = max(limit, 2400)
         if self.name == "gpt-6-astra":
             # The completion limit includes both reasoning tokens and the JSON answer.
             payload.update(reasoning_effort="low", max_completion_tokens=limit + 3072)
         else:
             payload.update(temperature=0.2, max_tokens=limit)
-        data = self._post("/chat/completions", payload)
+        data = self._post("/chat/completions", payload, timeout=900 if name == "writer" else 300)
         try:
             content = json.loads(data["choices"][0]["message"]["content"])
             if not isinstance(content, dict):
@@ -69,13 +71,13 @@ class Model:
             for annotation in content.get("annotations", []) if annotation.get("type") == "url_citation"
         ]
 
-    def _post(self, path, payload):
+    def _post(self, path, payload, timeout=300):
         headers = {"Content-Type": "application/json"}
         if self.key:
             headers["Authorization"] = "Bearer " + self.key
         req = urllib.request.Request(self.base + path, json.dumps(payload).encode(), headers)
         try:
-            with urllib.request.urlopen(req, timeout=300) as response:
+            with urllib.request.urlopen(req, timeout=timeout) as response:
                 return json.load(response)
         except urllib.error.HTTPError as exc:
             raise ModelError(

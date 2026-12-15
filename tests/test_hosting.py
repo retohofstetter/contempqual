@@ -74,7 +74,7 @@ class HostedWorkspaceTests(unittest.TestCase):
         self.assertEqual(workspace["studies"], [])
         self.assertEqual(workspace["session_name"], "Brand tattoos")
 
-    def test_new_and_preexisting_topics_start_on_create_or_open(self):
+    def test_new_and_preexisting_topics_wait_for_manual_selection(self):
         session = self.session()
         path = "/api/studies"
         topic = {"title": "Brand tattoos", "question": "Why choose a brand tattoo?"}
@@ -82,30 +82,30 @@ class HostedWorkspaceTests(unittest.TestCase):
         self.app.model.ready = True
         with patch("contempqual.engine.background") as dispatch:
             _, new = self.request(path, topic, session)
-            self.assertEqual(dispatch.call_count, 1)
             for doc in (new, old, old):
                 status, study = self.request(path + "/" + doc["id"] + "/open", {}, session)
                 self.assertEqual(status, 200)
-                self.assertEqual(len(study["runs"]), 1)
-                self.assertTrue(study["runs"][0]["topic_start"])
-                self.assertEqual(study["runs"][0]["status"], "running")
-            self.assertEqual(dispatch.call_count, 2)
+                self.assertEqual(study["runs"], [])
+                self.assertNotIn("messages", study)
+            self.assertEqual(self.request(path + "/" + new["id"] + "/chat", {"message":"Start"}, session)[0], 404)
+            dispatch.assert_not_called()
 
-    def test_create_with_interview_commissions_analysis_without_discovery(self):
+    def test_create_with_interview_stores_material_and_role_only(self):
         session = self.session()
         self.app.model.ready = True
         with patch("contempqual.engine.background"):
             status, doc = self.request("/api/studies", {
                 "title": "Coffee", "question": "Why choose the brand?", "material": "It reminds me of home.",
+                "kind": "Interview", "researcher_role": "Analyst",
             }, session)
         self.assertEqual(status, 200)
         study = self.request("/api/studies/" + doc["id"], session=session)[1]
         source, = study["sources"]
-        run, = study["runs"]
+        self.assertEqual(study["runs"], [])
+        self.assertEqual(study["researcher_role"], "Analyst")
+        self.assertEqual(source["kind"], "Interview")
         self.assertEqual(source["provenance"], "Empirical material")
         self.assertEqual(source["text"], "It reminds me of home.")
-        self.assertEqual(run["source_ids"], [source["id"]])
-        self.assertFalse(run["needs_web_sources"])
 
     def test_legacy_database_migration_is_private_and_idempotent(self):
         self.db = self.db.with_name("legacy.sqlite3")
