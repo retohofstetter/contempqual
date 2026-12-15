@@ -169,7 +169,7 @@ function navigation() {
     html += `<details class="tools" ${w.tools.some((a) => a.id === state.step) ? "open" : ""}>
     <summary>Study tools</summary>${w.tools.map((a) => stepButton(a.name, a.id, a.id)).join("")}</details>`;
   $("sidebar").innerHTML =
-    `<div class="brandrow"><a href="/" class="brand"><img src="/mark.svg" alt="">ContempQual</a>${button("", "menu", "close", "iconbtn mobile", 'aria-label="Close menu"')}</div><nav aria-label="Research steps">${html}</nav>`;
+    `<div class="brandrow"><a href="/" class="brand">ContempQual</a>${button("", "menu", "close", "iconbtn mobile", 'aria-label="Close menu"')}</div><nav aria-label="Research steps">${html}</nav>`;
   $("topbar").innerHTML =
     `${button("", "menu", "menu", "iconbtn mobile", 'aria-label="Research steps"')}${button(w.session_name && w.session_name !== s?.title ? w.session_name : "Sessions", "session", "folder", "plain session")}
      ${sessionId ? `<span class="separator">/</span>${button(s?.title || "Studies", "studies", "chev", "plain study")}` : ""}

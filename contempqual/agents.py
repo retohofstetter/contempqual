@@ -271,6 +271,17 @@ def validate_review(agent, checks):
 
 
 def contract(agent, sections=()):
+    if agent.id == "induction":
+        theory = obj(
+            {
+                "theory": TEXT,
+                "code_and_pattern": TEXT,
+                "mechanism": TEXT,
+                "unexplained": TEXT,
+                "evidence": CITATIONS,
+            }
+        )
+        return obj({"items": {"type": "array", "items": theory}})
     if agent.id == "theorist":
         reading = obj({"mechanism": TEXT, "evidence": CITATIONS})
         return obj({name: reading for name in OPERATIONS})

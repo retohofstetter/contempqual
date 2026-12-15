@@ -363,6 +363,21 @@ class Engine:
 
 
 def checked_output(agent, result, run):
+    if agent.id == "induction":
+        theories = []
+        for item in result["items"]:
+            parts = [item[key].strip() for key in ("code_and_pattern", "mechanism", "unexplained")]
+            if not all(parts):
+                raise ValueError("Explain the pattern, mechanism and limits of each theory.")
+            pattern, mechanism, gap = parts
+            theories.append(
+                {
+                    "theory": item["theory"],
+                    "grounding": f"{pattern}\n{mechanism}\nOpen question: {gap}",
+                    "evidence": item["evidence"],
+                }
+            )
+        result = {"items": theories}
     if agent.id in ("writer", "theorist"):
         names = run["sections"] if agent.id == "writer" else OPERATIONS
         if set(result) != set(names):

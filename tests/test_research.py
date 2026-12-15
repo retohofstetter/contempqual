@@ -38,7 +38,20 @@ class RecordedModel:
             return {
                 section: {a.body: "Interpretation", "evidence": evidence} for section in schema["properties"]
             }, meta
-        headings = ["Care", "Control"] if name in ("induction", "contrast") else [name]
+        if name == "induction":
+            return {
+                "items": [
+                    {
+                        "theory": heading,
+                        "code_and_pattern": "Choosing personally",
+                        "mechanism": "Choice signals " + heading,
+                        "unexplained": "Does the occasion matter?",
+                        "evidence": evidence,
+                    }
+                    for heading in ("Care", "Control")
+                ]
+            }, meta
+        headings = ["Care", "Control"] if name == "contrast" else [name]
         return {
             "items": [
                 {a.heading: h, a.body: "Interpret the material as " + h, "evidence": evidence}
@@ -118,6 +131,9 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(data["direction"], "Convergence")
         self.assertEqual(data["method"]["lens"], "Signaling")
         self.assertEqual(len(data["handoffs"]["evidence"]["items"][0]["evidence"]), 2)
+        grounding = data["handoffs"]["induction"]["items"][0]["grounding"]
+        self.assertIn("Choice signals Care", grounding)
+        self.assertIn("Does the occasion matter?", grounding)
         self.assertEqual(set(data["handoffs"]), {"evidence", "induction"})
 
     def test_one_agent_per_selection_and_explicit_transition(self):
