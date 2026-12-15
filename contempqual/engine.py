@@ -322,7 +322,9 @@ class Engine:
     def infer(self, r, agent, messages, sid, *, review=False):
         rid = r["id"]
         sections = r.get("sections", [])
-        schema = review_contract(agent) if review else contract(agent, sections)
+        schema = (
+            review_contract(agent) if review else contract(agent, sections, source_count=len(r["sources"]))
+        )
         for attempt in range(2):
             log = {
                 "at": now(),

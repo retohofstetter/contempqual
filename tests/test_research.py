@@ -5,7 +5,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
-from contempqual.agents import BY_ID, FRAMEWORK, OPERATIONS, STEPS, check_evidence
+from contempqual.agents import BY_ID, FRAMEWORK, OPERATIONS, STEPS, check_evidence, contract
 from contempqual.engine import Conflict, Engine
 from contempqual.server import StudyAPI, public_study, report
 from contempqual.store import Sessions, add_source, new_study
@@ -87,6 +87,15 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(len(FRAMEWORK), 5)
         mapped = [role for principle in FRAMEWORK for role in principle["roles"]]
         self.assertEqual(set(mapped), {a.id for a in STEPS})
+
+    def test_draft_schemas_require_evidence_for_every_reading(self):
+        readings = contract(BY_ID["theorist"], source_count=2)["properties"]
+        for operation in OPERATIONS:
+            self.assertEqual(readings[operation]["properties"]["evidence"]["minItems"], 1)
+        for agent, count, expected in [("curator", 0, 0), ("evidence", 1, 1), ("evidence", 2, 2)]:
+            schema = contract(BY_ID[agent], source_count=count)
+            citations = schema["properties"]["items"]["items"]["properties"]["evidence"]
+            self.assertEqual(citations.get("minItems", 0), expected)
 
     def test_each_step_can_start_from_sources_and_self_check(self):
         for a in STEPS:
