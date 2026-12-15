@@ -41,17 +41,20 @@ When upgrading a database from the single-user version, its existing studies sta
 
 ## The research framework
 
-The interactive figure maps the five recommendations in *Contemporary Qualitative Consumer Research: A Forward-Looking Agenda* to specialist assignments. The mapping and two-stage workflow are implementation choices.
+The interactive figure maps the five recommendations in *Contemporary Qualitative Consumer Research: A Forward-Looking Agenda* to four research agents. Researcher judgment and transparent use of AI apply throughout the inquiry.
 
 ## Working on a study
 
-1. Enter a phenomenon, question and source text. Record the source type and provenance. A study supports 24 text sources and 18,000 source characters in total. Use **Phenomenon** to add sources, revise the question, change roles or set a method. The Data Collection Agent can plan sampling. Its optional web search sends the title and question to OpenAI and retrieves up to three cited pages through Jina Reader, retaining verified excerpts with URLs.
-2. **Stage 1** starts close to the evidence. The Assumption Agent questions a premise. Coding and Comparison produce passage codes and contrasts. The GGT Agent can develop categories from a selected reading. Run the Induction Agent on the source material or a selected result to develop multiple tentative theories.
-3. **Transition** offers an optional comparison of inductive theories. Choose Divergence to reverse an assumption and generate rival readings, or Convergence to identify shared mechanisms and unresolved differences.
-4. **Stage 2** uses wider theoretical knowledge. Select an induction or comparison result for the Abduction Agent. Inspect revisiting, defamiliarizing and alternative casing separately. The Enabling Lens Agent applies a named theory to a selected result. Each agent runs only on explicit request.
-5. Choose a negative-case check and supply your own interpretation for the Study Design Agent. Opening a proposed follow-up creates a linked study. The Writing Agent drafts selected sections from one analysis session. A Digital Twin pilot requires one consented US participant interview. Simulated outputs are excluded from analysis and writing.
+Enter a question and record the type and provenance of your material in **Study & sources**. Each study supports up to 24 text sources and 18,000 source characters. Start any agent from the current sources or select an earlier result to use its original question, sources and findings.
 
-Input results carry forward the original question, source snapshot and prior findings. Select a quotation to inspect its context. Exact matching confirms that a passage exists. The researcher evaluates the interpretation. **Journal** contains results, study history and Markdown or JSON exports. The audit includes source texts, model requests and responses.
+1. **Evidence Agent** compares sources, questions assumptions and identifies an empirical puzzle.
+2. **Induction Agent** uses coding, comparison and abstraction from Generative Grounded Theory to build alternative explanations close to the data.
+3. **Abduction Agent** revisits anomalies, defamiliarizes familiar practices and tries alternative casings. Choose divergence to explore rivals or convergence to combine mechanisms. Supply a theory to use it as an enabling lens.
+4. **Study Design Agent** uses your reading of the evidence to propose a follow-up focused on another facet of the phenomenon, perspective or method. Open the proposal to start a linked study.
+
+Each agent drafts a result, checks it against its own skills and, if needed, revises it once and checks again. A run normally uses two or four model calls. A validation error allows one retry of that call. Select a quotation to verify its context. **Review needed** flags unresolved concerns. **Refine with feedback** starts a new round when you submit your instructions. The previous result stays in **Journal**, along with study history, reports and a JSON audit of prompts, responses and checks.
+
+**Study tools** groups sampling, interview pilots and manuscript drafting. Optional web search sends the title and question to OpenAI and retrieves up to three cited pages through Jina Reader. Digital Twin pilots require a consented US participant interview. Simulated responses are excluded from analysis and writing.
 
 ## Development
 

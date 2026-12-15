@@ -5,7 +5,7 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
-from contempqual.agents import BY_ID, FRAMEWORK, OPERATIONS, check_evidence
+from contempqual.agents import BY_ID, FRAMEWORK, OPERATIONS, STEPS, check_evidence
 from contempqual.engine import Conflict, Engine
 from contempqual.server import StudyAPI, public_study, report
 from contempqual.store import Sessions, add_source, new_study
@@ -18,15 +18,20 @@ class RecordedModel:
     def __init__(self):
         self.calls = []
         self.invalid_role = None
+        self.decision = "keep"
 
     def call(self, name, messages, schema):
         data = json.loads(messages[1]["content"])
         self.calls.append((name, data))
         meta = {"model": self.name}
         a = BY_ID[name]
+        if "draft" in data:
+            return {
+                skill: {"decision": self.decision, "reason": "Check the contrast between accounts."}
+                for skill in schema["properties"]
+            }, meta
         evidence = []
-        if data["sources"]:
-            src = data["sources"][0]
+        for src in data["sources"]:
             quote = "a fabricated quote" if name == self.invalid_role else src["text"][:24]
             evidence.append({"source_id": src["id"], "quote": quote})
         if name in ("writer", "theorist"):
@@ -68,7 +73,52 @@ class ResearchTests(unittest.TestCase):
     def test_specialists_cover_the_five_recommendations(self):
         self.assertEqual(len(FRAMEWORK), 5)
         mapped = [role for principle in FRAMEWORK for role in principle["roles"]]
-        self.assertCountEqual(mapped, BY_ID.keys())
+        self.assertEqual(set(mapped), {a.id for a in STEPS})
+
+    def test_each_step_can_start_from_sources_and_self_check(self):
+        for a in STEPS:
+            with self.subTest(agent=a.id):
+                self.model.calls.clear()
+                self.engine.start(self.sid, a.id, interpretation="Choosing may signal care.")
+                run = self.store.get(self.sid)["runs"][-1]
+                self.assertEqual(run["status"], "complete")
+                self.assertEqual(run["handoffs"], {})
+                self.assertEqual([name for name, _ in self.model.calls], [a.id, a.id])
+                self.assertEqual(run["outputs"][a.id]["result"], self.model.calls[1][1]["draft"])
+                self.assertEqual(set(run["rounds"][0]["checks"]), set(a.skills))
+                for skill in a.skills:
+                    self.assertIn(skill, run["attempts"][0]["messages"][0]["content"])
+
+    def test_revision_loop_is_bounded_and_researcher_can_continue(self):
+        self.model.decision = "revise"
+        rid = self.engine.start(self.sid, "induction", "Compare cases")
+        run = self.store.get(self.sid)["runs"][0]
+        self.assertEqual(len(run["rounds"]), 2)
+        self.assertEqual([a["phase"] for a in run["attempts"]], ["draft", "check"] * 2)
+        self.assertEqual(self.model.calls[2][1]["feedback"], run["rounds"][0]["checks"])
+        self.assertEqual(self.model.calls[2][1]["previous_draft"], self.model.calls[1][1]["draft"])
+        self.assertIn("Agent self-check 2", report(self.store.get(self.sid)))
+        self.model.decision = "keep"
+        self.engine.start(self.sid, "induction", "Look at control", session=rid)
+        data = self.model.calls[-2][1]
+        self.assertEqual(data["handoffs"]["induction"], run["outputs"]["induction"]["result"])
+        self.assertEqual(data["previous_focus"], "Compare cases")
+        self.assertEqual(data["researcher_focus"], "Look at control")
+        self.assertEqual(set(data["unresolved_input_concerns"]), set(BY_ID["induction"].skills))
+        self.assertEqual(self.store.get(self.sid)["runs"][0], run)
+
+    def test_new_path_compares_sources_and_uses_a_named_lens(self):
+        with self.store.edit(self.sid) as s:
+            add_source(s, "Observed", "Observation", "", "A gift is auto-selected.", "Empirical material")
+        evidence = self.engine.start(self.sid, "evidence")
+        induction = self.engine.start(self.sid, "induction", session=evidence)
+        self.assertNotIn("method", self.model.calls[-1][1])
+        self.engine.start(self.sid, "theorist", session=induction, direction="Convergence", lens="Signaling")
+        data = self.model.calls[-1][1]
+        self.assertEqual(data["direction"], "Convergence")
+        self.assertEqual(data["method"]["lens"], "Signaling")
+        self.assertEqual(len(data["handoffs"]["evidence"]["items"][0]["evidence"]), 2)
+        self.assertEqual(set(data["handoffs"]), {"evidence", "induction"})
 
     def test_one_agent_per_selection_and_explicit_transition(self):
         start = self.engine.start
@@ -85,7 +135,7 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(self.model.calls[-1][1]["method"]["lens"], "Signaling theory")
         self.assertEqual(
             [name for name, _ in self.model.calls],
-            ["scout", "induction", "contrast", "contrast", "theorist", "lens"],
+            ["scout", "induction", "induction", "contrast", "contrast", "theorist", "theorist", "lens"],
         )
         for run in self.store.get(self.sid)["runs"]:
             self.assertEqual(list(run["outputs"]), [run["target"]])
@@ -95,7 +145,7 @@ class ResearchTests(unittest.TestCase):
         induction = self.engine.start(self.sid, "induction")
         for target, options in [
             ("team", {}),
-            ("theorist", {}),
+            ("theorist", {"direction": "Unsupported"}),
             ("ggt", {}),
             ("lens", {"session": induction}),
             ("contrast", {"session": induction}),
@@ -104,7 +154,7 @@ class ResearchTests(unittest.TestCase):
         ]:
             with self.subTest(target=target), self.assertRaises(ValueError):
                 self.engine.start(self.sid, target, **options)
-        self.assertEqual(len(self.model.calls), 1)
+        self.assertEqual(len(self.model.calls), 2)
         self.assertEqual(len(self.store.get(self.sid)["runs"]), 1)
 
     def test_selected_snapshot_and_sections_for_writing(self):
@@ -152,7 +202,7 @@ class ResearchTests(unittest.TestCase):
         study = self.store.get(child["id"])
         self.assertEqual(study["runs"], [])
         self.assertIn("My reading", report(study))
-        self.assertEqual(len(self.model.calls), 4)
+        self.assertEqual(len(self.model.calls), 7)
 
     @patch("contempqual.engine.discover")
     def test_web_discovery_requires_explicit_selection(self, search):

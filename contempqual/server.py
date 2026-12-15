@@ -9,7 +9,7 @@ from http import HTTPStatus
 from pathlib import Path
 from wsgiref.simple_server import make_server
 
-from .agents import BY_ID, FRAMEWORK, METHODS, ROLES, SECTIONS, TEAM
+from .agents import BY_ID, FRAMEWORK, METHODS, ROLES, SECTIONS, STEPS, TEAM, TOOLS
 from .engine import Conflict, Engine, run_by_id
 from .provider import Model, ModelError
 from .store import CORPUS_LIMIT, SOURCE_LIMIT, Sessions, add_source, event, new_study
@@ -96,6 +96,10 @@ def report(s):
             lines += ["", label + r["session"]]
         if r.get("direction"):
             lines.append(r["direction"])
+        for cycle in r.get("rounds", []):
+            lines += ["", f"### Agent self-check {cycle['number']}"]
+            for skill, check in cycle["checks"].items():
+                lines.append(f"- {skill} ({check['decision']}) — {check['reason']}")
         if r["target"] == "twin":
             lines += ["", "Simulated pilot only. Verify against real interviews."]
         for role in TEAM:
@@ -221,7 +225,12 @@ class StudyAPI:
                 {
                     "studies": [summary(s) for s in self.store.all()] if self.store else [],
                     "session_name": self.store.name if self.store else None,
-                    "agents": [asdict(a) for a in TEAM],
+                    "agents": [asdict(a) for a in STEPS],
+                    "tools": [asdict(BY_ID[key]) for key in TOOLS],
+                    "historical_agents": [
+                        {key: getattr(a, key) for key in ("id", "name", "artifact", "heading", "body")}
+                        for a in TEAM if a not in STEPS and a.id not in TOOLS
+                    ],
                     "framework": FRAMEWORK,
                     "methods": METHODS,
                     "roles": ROLES,
@@ -329,7 +338,7 @@ class StudyAPI:
                 source_id=data.get("source_id"),
                 consent=data.get("consent"),
                 direction=field(data, "direction", 20, False),
-                lens=field(data, "lens", 1000, False),
+                lens=field(data, "lens", 1000, False) if "lens" in data else None,
                 interpretation=field(data, "interpretation", 3000, False),
                 search=data.get("search"),
             )

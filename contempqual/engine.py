@@ -2,10 +2,22 @@ import json
 import logging
 import threading
 
-from .agents import BY_ID, METHODS, OPERATIONS, COMMON, SECTIONS, contract, validate
+from .agents import (
+    BY_ID,
+    METHODS,
+    OPERATIONS,
+    COMMON,
+    SECTIONS,
+    contract,
+    review_contract,
+    validate,
+    validate_review,
+)
 from .provider import ModelError
 from .store import CORPUS_LIMIT, SOURCE_LIMIT, add_source, event, now, uid
 from .web_sources import discover
+
+MAX_ROUNDS = 2
 
 
 class Conflict(ValueError):
@@ -72,6 +84,14 @@ def attach_analysis(study, run, session):
         method=analysis.get("method", study["method"]),
         handoffs={**analysis.get("handoffs", {}), **notes(analysis)},
     )
+    if analysis.get("rounds"):
+        concerns = {
+            skill: check["reason"]
+            for skill, check in analysis["rounds"][-1]["checks"].items()
+            if check["decision"] == "revise"
+        }
+        if concerns:
+            run["input_concerns"] = concerns
     return analysis
 
 
@@ -99,13 +119,24 @@ def configure_pilot(study, run, source_id, consent):
 
 def configure_step(study, run, session, direction, lens, interpretation):
     agent = BY_ID[run["target"]]
-    if session or (agent.inputs and agent.id != "induction"):
-        if not session:
-            raise ValueError("Select a prior result for this agent.")
+    if session:
         prior = attach_analysis(study, run, session)
-        if not any(key in prior["outputs"] for key in agent.inputs):
+        continuing = bool(agent.skills) and prior["target"] == agent.id
+        if not continuing and not any(key in prior["outputs"] for key in agent.inputs):
             raise ValueError("Select a compatible input for this agent.")
-    if agent.id == "contrast":
+        if continuing:
+            run["previous_focus"] = prior["focus"]
+    elif agent.inputs and not agent.skills:
+        raise ValueError("Select a prior result for this agent.")
+    if agent.skills:
+        run["rounds"] = []
+        run["phase"] = "Drafting"
+    if agent.id in ("contrast", "theorist"):
+        if agent.id == "theorist":
+            direction = direction or "Divergence"
+            if lens is None:
+                lens = study["method"]["lens"]
+            run["method"] = {"name": METHODS[1] if lens else METHODS[0], "lens": lens}
         if direction not in ("Divergence", "Convergence"):
             raise ValueError("Choose Divergence or Convergence.")
         run["direction"] = direction
@@ -114,8 +145,8 @@ def configure_step(study, run, session, direction, lens, interpretation):
             raise ValueError("Enter the theory to use as an enabling lens.")
         run["method"] = {"name": METHODS[1], "lens": lens}
     if agent.id == "designer":
-        if not interpretation:
-            raise ValueError("Enter your interpretation of the negative-case check.")
+        if not interpretation.strip():
+            raise ValueError("Enter your reading of the evidence or an unresolved question.")
         run["review"] = {"interpretation": interpretation, "at": now(), "author": "Researcher"}
 
 
@@ -139,7 +170,7 @@ class Engine:
         source_id=None,
         consent=False,
         direction="",
-        lens="",
+        lens=None,
         interpretation="",
         search=False,
     ):
@@ -174,6 +205,8 @@ class Engine:
             if any(r["status"] == "running" for r in study["runs"]):
                 raise Conflict("An agent is already running.")
             run.update(status="running", error="", active=[run["target"]])
+            if BY_ID[run["target"]].skills:
+                run.update(rounds=[], phase="Drafting")
             event(study, "Researcher", "Retried " + BY_ID[run["target"]].name + ".")
         background(self.work, sid, rid)
 
@@ -216,7 +249,9 @@ class Engine:
             )
             logging.warning("Research run failed (%s)", type(exc).__name__)
             with self.store.edit(sid) as s:
-                run_by_id(s, rid).update(status="failed", active=[], error=message)
+                failed = run_by_id(s, rid)
+                failed.update(status="failed", active=[], error=message)
+                failed.pop("phase", None)
                 event(s, "System", message)
 
     def specialist(self, sid, rid, agent):
@@ -233,11 +268,14 @@ class Engine:
             "handoffs": r["handoffs"],
             "direction": r.get("direction"),
         }
-        if agent.id in ("scout", "induction", "contrast"):
+        if agent.id in ("evidence", "scout", "induction", "contrast"):
             # Keep the data-led steps independent of a lens selected for later use.
             data.pop("method")
         sections = r.get("sections", [])
-        schema = contract(agent, sections)
+        if "input_concerns" in r:
+            data["unresolved_input_concerns"] = r["input_concerns"]
+        if "previous_focus" in r:
+            data["previous_focus"] = r["previous_focus"]
         if agent.id == "writer":
             data.update(
                 analysis_focus=r["analysis_focus"],
@@ -246,11 +284,50 @@ class Engine:
             )
         if agent.id == "designer":
             data["reviewed_interpretation"] = r["review"]
-        messages = inputs(COMMON + "\nYour assignment as " + agent.name + ": " + agent.instructions, data)
+        assignment = COMMON + "\nYour assignment as " + agent.name + ": " + agent.instructions
+        for name, instruction in agent.skills.items():
+            assignment += f"\n{name}: {instruction}"
+        if agent.skills:
+            assignment += (
+                "\nTreat previous findings as provisional. When revising, address the supplied feedback "
+                "and return a full replacement grounded in the original sources."
+            )
+        rounds = []
+        draft_data = data
+        for number in range(1, MAX_ROUNDS + 1):
+            result, meta = self.infer(r, agent, inputs(assignment, draft_data), sid)
+            if not agent.skills:
+                break
+            with self.store.edit(sid) as study:
+                run_by_id(study, rid)["phase"] = "Checking skills"
+            review = assignment + (
+                "\nNow audit your draft against each skill and the sources. For each skill return keep or "
+                "revise with a concrete reason of at most 25 words. Request revision for unsupported claims, "
+                "missed contrasts or omissions. Keep an explicit limitation if evidence is unavailable."
+            )
+            checks, _ = self.infer(r, agent, inputs(review, {**data, "draft": result}), sid, review=True)
+            rounds.append({"number": number, "checks": checks})
+            if number == MAX_ROUNDS or all(check["decision"] == "keep" for check in checks.values()):
+                break
+            draft_data = {**data, "previous_draft": result, "feedback": checks}
+            with self.store.edit(sid) as study:
+                run_by_id(study, rid).update(rounds=rounds, phase="Revising")
+        with self.store.edit(sid) as study:
+            current = run_by_id(study, rid)
+            current["outputs"][agent.id] = {"at": now(), "result": result, "model": meta["model"]}
+            current.update(active=[], status="complete", rounds=rounds)
+            current.pop("phase", None)
+            event(study, agent.name, "Delivered " + agent.artifact.lower() + ".")
+
+    def infer(self, r, agent, messages, sid, *, review=False):
+        rid = r["id"]
+        sections = r.get("sections", [])
+        schema = review_contract(agent) if review else contract(agent, sections)
         for attempt in range(2):
             log = {
                 "at": now(),
                 "agent": agent.id,
+                "phase": "check" if review else "draft",
                 "messages": list(messages),
                 "model": self.model.name,
                 "schema": schema,
@@ -258,19 +335,10 @@ class Engine:
             try:
                 result, meta = self.model.call(agent.id, messages, schema)
                 log.update(meta, response=result)
-                if agent.id == "writer":
-                    if set(result) != set(sections):
-                        raise ValueError("Return exactly the requested sections.")
-                    result = {"items": [{**result[name], "section": name} for name in sections]}
-                if agent.id == "theorist":
-                    if set(result) != set(OPERATIONS):
-                        raise ValueError("Complete all three abductive operations.")
-                    result = {"items": [{**result[name], "explanation": name} for name in OPERATIONS]}
-                validate(agent, result, r["sources"])
-                if agent.id == "contrast" and r["direction"] == "Divergence":
-                    readings = {item["alternative"].strip().casefold() for item in result["items"]}
-                    if len(readings) < 2:
-                        raise ValueError("Return at least two distinct alternatives in separate items.")
+                if review:
+                    validate_review(agent, result)
+                else:
+                    result = checked_output(agent, result, r)
             except (ValueError, TypeError, KeyError, AttributeError, ModelError) as exc:
                 log["validation"] = str(exc)
                 with self.store.edit(sid) as s:
@@ -282,15 +350,27 @@ class Engine:
                         "role": "user",
                         "content": "Validation failed: "
                         + str(exc)
-                        + " Regenerate from the original sources with very short exact quotations.",
+                        + " Return a corrected response matching the requested schema.",
                     }
                 )
                 continue
             with self.store.edit(sid) as s:
-                current = run_by_id(s, rid)
-                log["validation"] = "Verbatim source references verified."
-                current["attempts"].append(log)
-                current["outputs"][agent.id] = {"at": now(), "result": result, "model": meta["model"]}
-                current.update(active=[], status="complete")
-                event(s, agent.name, "Delivered " + agent.artifact.lower() + ".")
-            return
+                log["validation"] = (
+                    "Skill checks complete." if review else "Verbatim source references verified."
+                )
+                run_by_id(s, rid)["attempts"].append(log)
+            return result, meta
+
+
+def checked_output(agent, result, run):
+    if agent.id in ("writer", "theorist"):
+        names = run["sections"] if agent.id == "writer" else OPERATIONS
+        if set(result) != set(names):
+            raise ValueError("Return exactly the requested sections.")
+        result = {"items": [{**result[name], agent.heading: name} for name in names]}
+    validate(agent, result, run["sources"])
+    if agent.id == "contrast" and run["direction"] == "Divergence":
+        readings = {item["alternative"].strip().casefold() for item in result["items"]}
+        if len(readings) < 2:
+            raise ValueError("Return at least two distinct alternatives in separate items.")
+    return result

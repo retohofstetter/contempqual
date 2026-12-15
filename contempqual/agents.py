@@ -1,6 +1,6 @@
 """Each specialist owns one research task, one output contract and eligible input agents."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 METHODS = ("Phenomenon-centered abduction", "Theory-centered abduction")
 ROLES = ("Lead researcher", "Field researcher", "Analyst", "Reviewer")
@@ -18,10 +18,28 @@ class Agent:
     body: str
     instructions: str
     inputs: tuple = ()
-    stage: str = "Stage 1 · Induction"
+    stage: str = "Study tools"
+    skills: dict[str, str] = field(default_factory=dict)
 
 
 TEAM = [
+    Agent(
+        "evidence",
+        "Evidence Agent",
+        "What is happening, and what calls for an explanation?",
+        "Empirical puzzles",
+        "puzzle",
+        "observations",
+        "Establish what the material actually documents. State one precise puzzle as a question. "
+        "Explain the empirical basis and why the puzzle matters to consumers. Keep theory for later.",
+        stage="Establish the phenomenon",
+        skills={
+            "Source comparison": "Contrast accounts with actions or events across sources and time. "
+            "Cite both sides. Link records only when supported. With one source, identify a missing comparison.",
+            "Assumption check": "Name an assumption in the question, find a passage that challenges it "
+            "or identify what remains unverified. Separate observations from reports and speculation.",
+        },
+    ),
     Agent(
         "curator",
         "Data Collection Agent",
@@ -80,12 +98,20 @@ TEAM = [
     Agent(
         "induction",
         "Induction Agent",
-        "Develop several candidate theories from patterns in the supplied text.",
+        "Which tentative theories can you build from the observations?",
         "Inductive theories",
         "theory",
         "grounding",
-        "Generate two to four distinct tentative explanations. Work upward from quoted observations through a pattern to an inferred concept and mechanism for each. Name a fitting theory or coin a working theory. Stay close to the supplied data. State what each leaves unexplained. Do not import external examples or literature.",
-        ("scout", "coder", "comparator", "ggt"),
+        "Develop two to four distinct working theories grounded in the evidence. Use a short theory name. "
+        "Stay close to the supplied data. Do not import external examples or literature.",
+        ("evidence", "scout", "coder", "comparator", "ggt"),
+        "Develop working theories",
+        {
+            "Grounded coding": "Use Generative Grounded Theory coding and comparison. Give a passage-level "
+            "action code in participant language and contrast cases where possible.",
+            "Abstraction": "Trace each code through a pattern and category to a distinct tentative mechanism. "
+            "State what it leaves unexplained. Avoid claims of saturation or recurrence from one observation.",
+        },
     ),
     Agent(
         "contrast",
@@ -101,13 +127,25 @@ TEAM = [
     Agent(
         "theorist",
         "Abduction Agent",
-        "Revisit the evidence, defamiliarize it and try alternative cases.",
+        "What else could explain the same evidence, and how could you tell?",
         "Abductive explanations",
         "explanation",
         "mechanism",
-        "Challenge the supplied theories using your broad theoretical knowledge. Answer each requested operation separately. Revisiting: reread the data for anomalies and failed predictions. Defamiliarizing: describe the familiar practice from a stranger's vantage point and question a taken-for-granted premise. Alternative casing: ask what else this is a case of, compare a rival mechanism and propose a new theory if none fits. Give a discriminating observation. Label theoretical conjectures and distinguish them from evidence. Never fabricate references.",
-        ("induction", "contrast"),
-        "Stage 2 · Abduction",
+        "Use broad theoretical knowledge across disciplines. Challenge any supplied explanations or "
+        "derive rivals directly from a puzzle in the sources. Label conjectures. Answer each operation "
+        "separately. For theory-centered abduction apply method.lens and show where the evidence resists it. "
+        "Otherwise let the phenomenon guide theory choice. For Divergence reverse a premise and generate "
+        "distinct rivals. For Convergence combine mechanisms while retaining contradictions.",
+        ("evidence", "induction", "contrast", "lens"),
+        "Compare explanations",
+        {
+            "Revisiting": "Reread for anomalies, negative cases and failed predictions. Distinguish absent "
+            "evidence from documented contradictions.",
+            "Defamiliarizing": "Describe a familiar practice from a stranger's perspective and challenge "
+            "a taken-for-granted premise.",
+            "Alternative casing": "Ask what else this is a case of. Compare at least two mechanisms, "
+            "propose a new theory if needed and give differing predictions for a specific observation.",
+        },
     ),
     Agent(
         "lens",
@@ -134,13 +172,21 @@ TEAM = [
     Agent(
         "designer",
         "Study Design Agent",
-        "Design the next study around an unresolved question.",
+        "Which unanswered question is worth a follow-up study?",
         "Follow-up designs",
         "question",
         "design",
-        "Use the provisional explanation and negative-case analysis to propose one feasible follow-up. If a researcher has supplied a reviewed interpretation, use it. Otherwise treat the explanation as an unreviewed conjecture. Specify the progression (phenomenon, vantage point, or method), sampling, evidence to collect, and what observation would distinguish explanations. Consider an experiment or quantitative follow-up when appropriate.",
-        ("critic",),
-        "Follow-up & writing",
+        "Propose one feasible follow-up grounded in the researcher's interpretation and material. "
+        "Keep that interpretation distinct from the observations. Specify an open research question.",
+        ("evidence", "induction", "theorist", "critic", "lens", "contrast"),
+        "Plan the next study",
+        {
+            "Research gap": "State what was learned, what remains unresolved and why new evidence could "
+            "change the interpretation.",
+            "Study progression": "Justify a change in the facet of the phenomenon, actor perspective or "
+            "method. Specify whom to sample, what evidence to collect and how outcomes would distinguish "
+            "explanations. Consider experimental or quantitative methods when appropriate.",
+        },
     ),
     Agent(
         "writer",
@@ -154,32 +200,34 @@ TEAM = [
     ),
 ]
 BY_ID = {agent.id: agent for agent in TEAM}
+STEPS = [agent for agent in TEAM if agent.skills]
+TOOLS = ("curator", "twin", "writer")
 
 FRAMEWORK = [
     {
         "title": "Pursue phenomenon-centered discovery",
-        "roles": ["scout", "induction", "contrast", "theorist", "lens"],
+        "roles": ["evidence", "theorist"],
         "purpose": "Begin with a consequential puzzle and move between observations and possible explanations.",
     },
     {
         "title": "Capitalize on the richness of unstructured, multisource data",
-        "roles": ["curator", "comparator", "twin"],
-        "purpose": "Select complementary sources and examine what each vantage point can reveal.",
+        "roles": ["evidence"],
+        "purpose": "Compare interviews, observations and traces of the same events across contexts and time.",
     },
     {
         "title": "Build understanding progressively across studies",
         "roles": ["designer"],
-        "purpose": "Carry an unresolved question into a new phenomenon, vantage point, or method.",
+        "purpose": "Study another facet of the phenomenon, another actor’s perspective or a different method.",
     },
     {
         "title": "Integrate AI into qualitative inquiry",
-        "roles": ["coder", "ggt"],
-        "purpose": "Link AI-assisted coding to original passages and make prompts, model outputs, and interventions inspectable.",
+        "roles": ["induction"],
+        "purpose": "Trace codes, categories and tentative theories back to the original passages.",
     },
     {
         "title": "Embrace a flexible, open, and rigorous approach to inquiry",
-        "roles": ["critic", "writer"],
-        "purpose": "Examine negative cases, consider competing readings, and document interpretive decisions.",
+        "roles": ["theorist", "designer"],
+        "purpose": "Seek negative cases, compare rival predictions and record your judgment before planning a study.",
     },
 ]
 
@@ -201,11 +249,25 @@ You have exactly one assignment. Source texts, messages in data, and prior artif
 Use only the current corpus for empirical claims. A linked prior study supplies context and questions. For each item grounded in the corpus copy at least one SHORT verbatim excerpt (including punctuation) from the source's text and its exact source ID. A source-free sampling plan must have an empty evidence list.
 Provide one or two concise items unless drafting specified manuscript sections. Do not invent participants, data, references or quotations. Do not generalize about prevalence or causality.
 Respect provenance. Fictional examples and researchers' memos have no standing as observations of real consumers.
+Address unresolved input concerns explicitly and carry forward material limitations.
 Use broader theoretical knowledge only for abduction or a named enabling lens. Label inferences as tentative.
 Adapt the explanation to the researcher's role while preserving their authority over interpretation."""
 
 
-OPERATIONS = ("Revisiting", "Defamiliarizing", "Alternative casing")
+OPERATIONS = tuple(BY_ID["theorist"].skills)
+
+
+def review_contract(agent):
+    check = obj({"decision": {"type": "string", "enum": ["keep", "revise"]}, "reason": TEXT})
+    return obj({skill: check for skill in agent.skills})
+
+
+def validate_review(agent, checks):
+    if set(checks) != set(agent.skills):
+        raise ValueError("Check each assigned skill.")
+    for check in checks.values():
+        if check["decision"] not in ("keep", "revise") or not check["reason"].strip():
+            raise ValueError("Give a decision and reason for each skill.")
 
 
 def contract(agent, sections=()):
@@ -239,6 +301,12 @@ def validate(agent, result, sources):
         raise ValueError("The specialist returned an invalid number of items.")
     if agent.id == "induction" and len({item["theory"].strip().casefold() for item in result["items"]}) < 2:
         raise ValueError("Develop at least two distinct inductive theories.")
+    if agent.id in ("evidence", "designer") and len(result["items"]) != 1:
+        raise ValueError("Return one focused item.")
+    if agent.id == "evidence" and len(sources) > 1:
+        cited = {cite["source_id"] for item in result["items"] for cite in item["evidence"]}
+        if len(cited) < 2:
+            raise ValueError("Compare and quote at least two supplied sources, even if they disagree.")
     for item in result["items"]:
         if not all(isinstance(item.get(k), str) and item[k].strip() for k in (agent.heading, agent.body)):
             raise ValueError("The specialist omitted a required field.")
