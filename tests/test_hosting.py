@@ -90,6 +90,13 @@ class HostedWorkspaceTests(unittest.TestCase):
             self.assertEqual(self.request(path + "/" + new["id"] + "/chat", {"message":"Start"}, session)[0], 404)
             dispatch.assert_not_called()
 
+    def test_workspace_exposes_four_independent_steps(self):
+        _, workspace = self.request("/api/workspace")
+        steps = workspace["agents"]
+        self.assertEqual([a["id"] for a in steps], ["evidence", "induction", "theorist", "designer"])
+        self.assertTrue(all(a["skills"] for a in steps))
+        self.assertIn("coder", [a["id"] for a in workspace["historical_agents"]])
+
     def test_create_with_interview_stores_material_and_role_only(self):
         session = self.session()
         self.app.model.ready = True

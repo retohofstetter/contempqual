@@ -11,7 +11,12 @@ const esc = (value) =>
 const state = { workspace: null, study: null, step: "material" };
 const button = (label, act, symbol, cls = "button", data = "") =>
   `<button type="button" class="${cls}" data-act="${act}" ${data}>${symbol ? icon(symbol) : ""}${esc(label)}</button>`;
-const agent = (id) => state.workspace.agents.find((a) => a.id === id);
+function agent(id) {
+  const w = state.workspace;
+  return [...w.agents, ...w.tools, ...w.historical_agents].find(
+    (a) => a.id === id,
+  );
+}
 const stamp = (at) =>
   new Date(at).toLocaleString(undefined, {
     month: "short",
@@ -109,7 +114,7 @@ function toast(text) {
 }
 function dialog(title, html) {
   $("dialog-body").innerHTML =
-    `<div class="dialog-head"><h2>${esc(title)}</h2>${button("", "close", "close", "iconbtn", 'aria-label="Close dialog"')}</div>${html}`;
+    `<div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2>${button("", "close", "close", "iconbtn", 'aria-label="Close dialog"')}</div>${html}`;
   if (!$("modal").open) $("modal").showModal();
 }
 function form(title, fields, submit, id, attrs = "") {
@@ -149,23 +154,41 @@ const stepButton = (label, id, symbol) =>
     `data-id="${id}" ${state.step === id ? 'aria-current="step"' : ""}`,
   );
 const ongoing = () => state.study?.runs.find((r) => r.status === "running");
+let menuOpener;
+function openMenu(opener) {
+  menuOpener = opener;
+  $("sidebar").classList.add("open");
+  document.querySelector("main").inert = true;
+  $("sidebar").querySelector("[data-act=menu]").focus();
+}
+function closeMenu() {
+  if (!menuOpener) return;
+  $("sidebar").classList.remove("open");
+  document.querySelector("main").inert = false;
+  const opener = menuOpener.isConnected
+    ? menuOpener
+    : $("topbar").querySelector("[data-act=menu]");
+  menuOpener = null;
+  opener.focus();
+}
+window.matchMedia("(max-width: 810px)").addEventListener("change", closeMenu);
 function navigation() {
   const { workspace: w, study: s } = state;
-  let stage = "";
-  let html = "";
-  for (const a of w.agents) {
-    if (a.stage !== stage) {
-      stage = a.stage;
-      html += `<h3>${esc(stage)}</h3>`;
-      if (a === w.agents[0])
-        html += stepButton("Phenomenon", "material", "journal");
-    }
+  let html = stepButton("Study & sources", "material", "sources");
+  html += "<h3>Research steps</h3>";
+  for (const [index, a] of w.agents.entries()) {
     const active = ongoing()?.active.includes(a.id);
     const done = s?.runs.some((r) => r.outputs[a.id]);
-    html += `<button type="button" class="nav-item ${active ? "active-box" : ""}" data-act="select" data-id="${a.id}" ${state.step === a.id ? 'aria-current="step"' : ""}>${icon(a.id)}${esc(a.name)}${active ? icon("clock") : done ? icon("check") : ""}</button>`;
+    html += `<button type="button" class="nav-item step ${active ? "active-box" : ""}" data-act="select" data-id="${a.id}" ${state.step === a.id ? 'aria-current="step"' : ""}>
+      <span class="number">${index + 1}</span><span><strong>${esc(a.name)}</strong><small>${esc(a.stage)}</small></span>
+      ${active ? icon("clock") : done ? icon("check") : ""}</button>`;
   }
+  if (s)
+    html += `<details class="tools" ${w.tools.some((a) => a.id === state.step) ? "open" : ""}>
+    <summary>Study tools</summary>${w.tools.map((a) => stepButton(a.name, a.id, a.id)).join("")}</details>`;
   $("sidebar").innerHTML =
-    `<div class="brandrow"><a href="/" class="brand"><img src="/mark.svg" alt="">ContempQual</a>${button("", "menu", "close", "iconbtn mobile", 'aria-label="Close menu"')}</div><nav aria-label="Research steps">${html}</nav>`;
+    `<div class="brandrow"><a href="/" class="brand">ContempQual</a>${button("", "menu", "close", "iconbtn mobile", 'aria-label="Close menu"')}</div><nav aria-label="Research steps">${html}</nav>`;
+  if (menuOpener) $("sidebar").querySelector("[data-act=menu]").focus();
   $("topbar").innerHTML =
     `${button("", "menu", "menu", "iconbtn mobile", 'aria-label="Research steps"')}${button(w.session_name && w.session_name !== s?.title ? w.session_name : "Sessions", "session", "folder", "plain session")}
      ${sessionId ? `<span class="separator">/</span>${button(s?.title || "Studies", "studies", "chev", "plain study")}` : ""}
@@ -174,15 +197,26 @@ function navigation() {
 function header(stage, title, description) {
   return `<div class="eyebrow">${esc(stage)}</div><h1>${esc(title)}</h1>${description ? `<p class="lede">${esc(description)}</p>` : ""}`;
 }
+function setupHeader() {
+  const selected = agent(state.step);
+  return selected
+    ? header(selected.name, selected.stage, selected.task) +
+        "<small>Save your study to run this agent.</small>"
+    : header(
+        "New study",
+        "Describe the phenomenon",
+        "Start with a question and a passage from an interview, observation or other source.",
+      );
+}
 function setup() {
   const w = state.workspace;
-  const selected = agent(state.step);
-  return `<div class="intro"><div>${header(selected?.stage || "Stage 1 · Induction", selected?.name || "Describe the phenomenon", selected ? "Save a study first, then start this agent when you’re ready." : "Start with what you already know. Paste a description, field notes or an interview excerpt.")}</div><img src="/fieldwork.webp" alt=""></div>
+  return `<div class="intro"><div>${setupHeader()}</div><img src="/fieldwork.webp" alt=""></div>
   <form class="sheet" data-form="new">
-    <div class="pair">${input("Study title", "title", 140)}${fieldSelect("Researcher role", "researcher_role", w.roles)}</div>
+    ${input("Study title", "title", 140)}
     ${area("Research question", "question", 2000)}
-    ${area("Existing information about the phenomenon", "material", 18000, "", false)}
+    ${area("Source text (optional)", "material", 18000, "", false)}
     <div class="pair">${fieldSelect("Source type", "kind", w.kinds, "Document")}${fieldSelect("Provenance", "provenance", w.provenance)}</div>
+    <details><summary>Researcher role</summary>${fieldSelect("Role", "researcher_role", w.roles)}</details>
     <div class="end"><span class="muted">${sessionId ? (w.session_name ? "Anyone in this public session can read and edit the study." : "Shared by session link.") : "Creates a public session. Anyone can read and edit the study."}</span><button class="button primary" type="submit">${sessionId ? "Save study" : "Create public study"} ${icon("arrow")}</button></div>
   </form>
   ${!sessionId ? button("Join an existing session", "session", "folder", "plain") : ""}`;
@@ -193,18 +227,24 @@ function sourceRow(src) {
 function material() {
   const s = state.study,
     w = state.workspace;
-  return `${header("Stage 1 · Induction", s.title, s.question)}
-  <div class="actions">${button("Edit question", "question", "journal")}${button(s.researcher_role, "role", "team")}${button(s.method.name, "method", "lens")}</div>
-  ${s.method.lens ? `<p>Lens · ${esc(s.method.lens)}</p>` : ""}
-  ${s.parent ? button("Previous study · " + s.parent.title, "study", "link", "plain", `data-id="${s.parent.id}"`) : ""}
+  return `${header("Study & sources", s.title, s.question)}
+  <div class="actions">${button("Edit question", "question", "journal")}${button(s.researcher_role, "role", "team")}</div>
+  ${
+    s.parent
+      ? `<details><summary>Previous study · ${esc(s.parent.title)}</summary>
+    <p>${esc(s.parent.interpretation)}</p><p>${esc(s.parent.plan?.design)}</p>
+    ${button("Open previous study", "study", "link", "plain", `data-id="${s.parent.id}"`)}</details>`
+      : ""
+  }
   <div class="section"><h2>Source material</h2><span class="muted">${s.sources.length} / 24 sources</span></div>
   ${s.sources.map(sourceRow).join("")}
-  <form data-form="sources" class="sheet">
+  <details class="source-form" ${s.sources.length ? "" : "open"}><summary>Add a source</summary><form data-form="sources" class="sheet">
     ${area("Add information about the phenomenon", "text", 18000)}
     <div class="pair">${input("Source title", "title", 140)}<label class="formfield">Source type<select name="kind">${w.kinds.map((k) => `<option>${esc(k)}</option>`).join("")}<option disabled>Voice (planned)</option><option disabled>Video (planned)</option></select></label></div>
     <div class="pair">${fieldSelect("Provenance", "provenance", w.provenance)}<label class="formfield">Context or origin (optional)<input name="context" maxlength="600"></label></div>
     <div class="end"><span class="muted">${18000 - s.sources.reduce((n, x) => n + x.text.length, 0)} characters available</span><button class="button primary" type="submit">${icon("plus")} Add source</button></div>
-  </form>`;
+  </form></details>
+  ${s.sources.length ? `<div class="end"><span class="muted">Choose any agent to start.</span>${button("Select agent", "menu", "menu", "button mobile")}</div>` : ""}`;
 }
 function runLabel(r) {
   const title = agent(r.target)?.name || "Research team";
@@ -218,7 +258,7 @@ function eligible(a) {
       if (!["complete", "review"].includes(r.status)) return false;
       if (a.id === "writer")
         return !["writer", "twin", "curator"].includes(r.target);
-      return a.inputs.some((id) => r.outputs[id]);
+      return r.target === a.id || a.inputs.some((id) => r.outputs[id]);
     })
     .reverse();
 }
@@ -227,49 +267,43 @@ function inputFields(a) {
   if (!s.sources.length && a.id !== "curator")
     return `<p>Add text about the phenomenon before running this agent.</p>${button("Add material", "select", "plus", "button", 'data-id="material"')}`;
   let fields = "";
-  if (a.inputs.length || a.id === "writer") {
+  if (a.id === "writer" || Object.keys(a.skills).length) {
     const options = eligible(a).map((r) => [r.id, runLabel(r)]);
-    const optional = a.id === "induction";
+    const optional = a.id !== "writer";
     if (!options.length && !optional) {
-      const names =
-        a.inputs.map((id) => agent(id).name).join(" or ") ||
-        "an analysis agent";
-      return `<p>Run ${esc(names)} first, then select its result here.</p>`;
+      return "<p>Run a research agent first, then select its result here.</p>";
     }
-    options.unshift([
-      "",
-      optional ? "Use current source material only" : "Choose a result…",
-    ]);
-    fields += fieldSelect(
-      a.id === "writer" ? "Analysis session" : "Input result",
-      "session",
-      options,
-      "",
-      !optional,
-    );
-    fields += `<div id="input-summary" class="muted"></div>`;
+    if (options.length) {
+      options.unshift([
+        "",
+        optional ? "Current sources only" : "Choose a result…",
+      ]);
+      fields += fieldSelect(
+        optional ? "Evidence base" : "Analysis session",
+        "session",
+        options,
+        "",
+        !optional,
+      );
+      fields += `<div id="input-summary" class="muted"></div>`;
+    } else {
+      fields += `<div class="brief">${esc(s.question)} ${button("Sources (" + s.sources.length + ")", "select", "sources", "plain", 'data-id="material"')}</div>`;
+    }
   } else if (a.id !== "twin") {
     fields += `<div class="brief">${icon("sources")} ${s.sources.length} sources ${button("View material", "select", "chev", "plain", 'data-id="material"')}</div>`;
   }
   if (a.id === "curator" && state.workspace.provider === "OpenAI")
     fields += `<label class="choice"><input type="checkbox" name="search"> Search public pages for excerpts using the study title and question</label>`;
-  if (a.id === "contrast") {
-    fields += `<fieldset><legend>Direction</legend>
-      <label class="choice"><input type="radio" name="direction" value="Divergence" required><span><strong>Trigger divergence</strong><small>Reverse an assumption and explore competing accounts.</small></span></label>
-      <label class="choice"><input type="radio" name="direction" value="Convergence"><span><strong>Explore convergence</strong><small>Combine shared mechanisms and preserve tensions.</small></span></label></fieldset>`;
+  if (a.id === "theorist") {
+    fields += `<div class="pair">${fieldSelect("Direction", "direction", [
+      ["Divergence", "Divergence · seek rivals"],
+      ["Convergence", "Convergence · combine accounts"],
+    ])}
+      <label class="formfield">Enabling theory (optional)<input name="lens" maxlength="1000" placeholder="Phenomenon-centered by default" value="${esc(s.method.lens)}"></label></div>`;
   }
-  if (a.id === "theorist")
-    fields += `<ol class="operations"><li>Revisiting</li><li>Defamiliarizing</li><li>Alternative casing</li></ol>`;
-  if (a.id === "lens")
-    fields += input(
-      "Theory to use as an enabling lens",
-      "lens",
-      1000,
-      s.method.lens,
-    );
   if (a.id === "designer")
     fields += area(
-      "Your interpretation after the negative-case check",
+      "What have you learned, and what remains unclear?",
       "interpretation",
       3000,
     );
@@ -278,7 +312,7 @@ function inputFields(a) {
       (x) => x.kind === "Interview" && x.provenance === "Empirical material",
     );
     if (!interviews.length)
-      return `<p>Add a consented US interview in Phenomenon to pilot a question.</p>`;
+      return `<p>Add a consented US interview in Study &amp; sources to pilot a question.</p>`;
     fields +=
       fieldSelect(
         "Digital Twins (US Sample)",
@@ -290,16 +324,39 @@ function inputFields(a) {
   if (a.id === "writer")
     fields += `<fieldset><legend>Manuscript sections</legend>${state.workspace.sections.map((section) => `<label class="choice"><input type="checkbox" name="sections" value="${section}">${section}</label>`).join("")}</fieldset><small>* The Writing Agent drafts the selected sections from the analysis session you choose.</small>`;
   const prompt =
-    a.id === "twin"
-      ? "Pilot question"
-      : a.id === "scout"
-        ? "Assumption to challenge (optional)"
-        : "Instructions (optional)";
+    a.id === "twin" ? "Pilot question" : "Instructions or feedback (optional)";
   return (
     fields +
     area(prompt, "focus", 2000, "", a.id === "twin") +
     `<div class="end"><span class="muted">${state.workspace.ready ? "" : "Connect a model provider to run agents."}</span><button class="button primary" type="submit" ${state.workspace.ready ? "" : "disabled"}>Run ${esc(a.name)} ${icon("arrow")}</button></div>`
   );
+}
+function needsReview(rounds) {
+  return Object.values(rounds?.at(-1)?.checks ?? {}).some(
+    (check) => check.decision === "revise",
+  );
+}
+function runStatus(r) {
+  return r.status === "complete" && needsReview(r.rounds)
+    ? "Review needed"
+    : r.status;
+}
+function selfChecks(rounds) {
+  if (!rounds?.length) return "";
+  const summary = needsReview(rounds) ? "Review needed" : "Agent self-check";
+  const checks = rounds
+    .map(
+      (round) => `<h4>Round ${round.number}</h4>
+    ${Object.entries(round.checks)
+      .map(
+        ([skill, check]) =>
+          `<p><strong>${esc(skill)} · ${esc(check.decision)}</strong><br>${esc(check.reason)}</p>`,
+      )
+      .join("")}`,
+    )
+    .join("");
+  return `<details class="checks">
+    <summary>${summary} · ${rounds.length === 1 ? "1 round" : "2 rounds"}</summary>${checks}</details>`;
 }
 function runOutput(r) {
   const outputs = Object.entries(r.outputs)
@@ -320,14 +377,16 @@ function runOutput(r) {
       );
     })
     .join("");
-  return `<div class="result"><div class="muted">${esc(runLabel(r))} · ${esc(r.status)}</div><p>${esc(r.question)}</p>
-    ${r.method?.lens ? `<p>Lens · ${esc(r.method.lens)}</p>` : ""}
-    ${r.focus ? `<p>${esc(r.focus)}</p>` : ""}
+  return `<div class="result"><div class="muted">${esc(runLabel(r))} · ${esc(runStatus(r))}</div><p>${esc(r.question)}</p>
+    ${r.method?.lens && !["induction", "evidence"].includes(r.target) ? `<p>Lens · ${esc(r.method.lens)}</p>` : ""}
+    ${r.focus ? `<p>Researcher input · ${esc(r.focus)}</p>` : ""}
     ${r.session ? button("Inspect input result", "run", "link", "plain", `data-id="${r.session}"`) : ""}
     ${r.target === "twin" ? "<p><strong>Simulated response · Pilot only</strong></p>" : ""}
     ${r.review ? `<p>Researcher interpretation · ${esc(r.review.interpretation)}</p>` : ""}
     ${r.error ? `<p role="alert">${esc(r.error)}</p>${r.manual && !ongoing() ? button("Retry this agent", "retry", "arrow", "button", `data-id="${r.id}"`) : ""}` : ""}
+    ${selfChecks(r.rounds)}
     ${outputs}
+    ${r.status === "complete" && state.workspace.agents.some((a) => a.id === r.target) && !ongoing() ? button("Refine with feedback", "refine", "journal", "button", `data-id="${r.id}"`) : ""}
     ${r.outputs.writer ? button("Download draft", "download", "down", "button", `data-id="runs/${r.id}/draft"`) : ""}
   </div>`;
 }
@@ -336,13 +395,19 @@ function agentPanel(a) {
     .filter((r) => r.target === a.id || r.outputs[a.id])
     .reverse();
   const busy = ongoing();
-  return `${header(a.stage, a.name, a.task)}
-   ${busy ? `<p class="working">${icon("clock")} ${esc(agent(busy.target)?.name)} is working…</p>` : `<form class="sheet" data-form="runs">${inputFields(a)}</form>`}
+  const skills = Object.entries(a.skills);
+  const info = skills.length
+    ? `<details class="skills"><summary>Skills &amp; self-check</summary>
+    ${skills.map(([skill, instruction]) => `<p><strong>${esc(skill)}</strong> · ${esc(instruction)}</p>`).join("")}
+    <small>This agent checks its draft against each skill. It can revise once and flags any remaining concerns for you.</small></details>`
+    : "";
+  return `${header(a.stage, a.name, a.task)}${info}
+   ${busy ? `<p class="working" role="status">${icon("clock")} ${esc(agent(busy.target)?.name)} · ${esc(busy.phase || "Working")}…</p>` : `<form class="sheet" data-form="runs">${inputFields(a)}</form>`}
    ${results.length ? `<h2>Results</h2>${results.map((r, i) => (i === 0 ? runOutput(r) : runRow(r))).join("")}` : ""}`;
 }
 function runRow(r) {
   return button(
-    runLabel(r) + " · " + r.status,
+    runLabel(r) + " · " + runStatus(r),
     "run",
     "journal",
     "row",
@@ -365,7 +430,7 @@ function framework() {
     )
     .join("");
   dialog(
-    "Multi-Agent Architectur for ContempQual",
+    "Multi-Agent Architecture for ContempQual",
     `<figure><figcaption>Researcher</figcaption><div class="branches">${groups}</div></figure><small>Agent assignments based on the five recommendations in <i>Contemporary Qualitative Consumer Research: A Forward-Looking Agenda</i>.</small>`,
   );
 }
@@ -413,24 +478,19 @@ async function clickAction(el) {
   const { act, id, quote, index } = el.dataset;
   const s = state.study,
     w = state.workspace;
-  if (act === "menu") return $("sidebar").classList.toggle("open");
+  if (act === "menu") return menuOpener ? closeMenu() : openMenu(el);
   if (act === "close") return $("modal").close();
   if (act === "select") {
     $("modal").close();
-    $("sidebar").classList.remove("open");
+    const fromMenu = Boolean(menuOpener);
+    closeMenu();
     state.step = id;
     if (s) render();
     else {
       navigation();
-      const selected = agent(id);
-      $("page").querySelector(".intro>div").innerHTML = header(
-        selected?.stage || "Stage 1 · Induction",
-        selected?.name || "Describe the phenomenon",
-        selected
-          ? "Save a study first, then start this agent when you’re ready."
-          : "Start with what you already know.",
-      );
+      $("page").querySelector(".intro>div").innerHTML = setupHeader();
     }
+    if (fromMenu) $("page").focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
   if (act === "framework") framework();
@@ -479,20 +539,6 @@ async function clickAction(el) {
       "Save role",
       "role",
     );
-  if (act === "method")
-    form(
-      "Method",
-      fieldSelect("Method", "name", w.methods, s.method.name) +
-        area(
-          "Enabling theory for theory-centered abduction",
-          "lens",
-          1000,
-          s.method.lens,
-          false,
-        ),
-      "Save method",
-      "method",
-    );
   if (act === "question")
     form(
       "Revise question",
@@ -519,6 +565,22 @@ async function clickAction(el) {
   }
   if (act === "run")
     dialog("Analysis result", runOutput(s.runs.find((r) => r.id === id)));
+  if (act === "refine") {
+    const prior = s.runs.find((r) => r.id === id);
+    $("modal").close();
+    state.step = prior.target;
+    render();
+    const fields = document.querySelector('form[data-form="runs"]').elements;
+    fields.session.value = id;
+    fields.session.dispatchEvent(new Event("change", { bubbles: true }));
+    if (fields.direction)
+      fields.direction.value = prior.direction || "Divergence";
+    if (fields.lens) fields.lens.value = prior.method?.lens || "";
+    if (fields.interpretation)
+      fields.interpretation.value = prior.review?.interpretation || "";
+    fields.namedItem("focus").focus();
+    fields.namedItem("focus").scrollIntoView({ block: "center" });
+  }
   if (act === "download") {
     const response = await apiFetch(apiRoot() + "/" + id);
     const link = document.createElement("a");
@@ -549,17 +611,17 @@ async function clickAction(el) {
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-act]");
   if (el) clickAction(el).catch((err) => toast(err.message));
-  if (!e.target.closest("#sidebar,[data-act=menu]"))
-    $("sidebar").classList.remove("open");
+  if (!e.target.closest("#sidebar,[data-act=menu]")) closeMenu();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") $("sidebar").classList.remove("open");
+  if (e.key === "Escape") closeMenu();
 });
 document.addEventListener("change", (e) => {
   if (e.target.name !== "session" || !$("input-summary")) return;
   const r = state.study.runs.find((x) => x.id === e.target.value);
   $("input-summary").innerHTML = r
-    ? `${esc(r.question)} · ${r.source_ids.length} original sources ${button("Inspect result", "run", "link", "plain", `data-id="${r.id}"`)}`
+    ? `${esc(r.question)} · ${r.source_ids.length} original sources ${button("Inspect result", "run", "link", "plain", `data-id="${r.id}"`)}
+       ${needsReview(r.rounds) ? "<strong>Review the open concerns in this result.</strong>" : ""}`
     : "";
 });
 async function submit(f) {
