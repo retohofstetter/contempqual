@@ -114,7 +114,7 @@ function toast(text) {
 }
 function dialog(title, html) {
   $("dialog-body").innerHTML =
-    `<div class="dialog-head"><h2>${esc(title)}</h2>${button("", "close", "close", "iconbtn", 'aria-label="Close dialog"')}</div>${html}`;
+    `<div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2>${button("", "close", "close", "iconbtn", 'aria-label="Close dialog"')}</div>${html}`;
   if (!$("modal").open) $("modal").showModal();
 }
 function form(title, fields, submit, id, attrs = "") {
@@ -154,6 +154,24 @@ const stepButton = (label, id, symbol) =>
     `data-id="${id}" ${state.step === id ? 'aria-current="step"' : ""}`,
   );
 const ongoing = () => state.study?.runs.find((r) => r.status === "running");
+let menuOpener;
+function openMenu(opener) {
+  menuOpener = opener;
+  $("sidebar").classList.add("open");
+  document.querySelector("main").inert = true;
+  $("sidebar").querySelector("[data-act=menu]").focus();
+}
+function closeMenu() {
+  if (!menuOpener) return;
+  $("sidebar").classList.remove("open");
+  document.querySelector("main").inert = false;
+  const opener = menuOpener.isConnected
+    ? menuOpener
+    : $("topbar").querySelector("[data-act=menu]");
+  menuOpener = null;
+  opener.focus();
+}
+window.matchMedia("(max-width: 810px)").addEventListener("change", closeMenu);
 function navigation() {
   const { workspace: w, study: s } = state;
   let html = stepButton("Study & sources", "material", "sources");
@@ -170,6 +188,7 @@ function navigation() {
     <summary>Study tools</summary>${w.tools.map((a) => stepButton(a.name, a.id, a.id)).join("")}</details>`;
   $("sidebar").innerHTML =
     `<div class="brandrow"><a href="/" class="brand">ContempQual</a>${button("", "menu", "close", "iconbtn mobile", 'aria-label="Close menu"')}</div><nav aria-label="Research steps">${html}</nav>`;
+  if (menuOpener) $("sidebar").querySelector("[data-act=menu]").focus();
   $("topbar").innerHTML =
     `${button("", "menu", "menu", "iconbtn mobile", 'aria-label="Research steps"')}${button(w.session_name && w.session_name !== s?.title ? w.session_name : "Sessions", "session", "folder", "plain session")}
      ${sessionId ? `<span class="separator">/</span>${button(s?.title || "Studies", "studies", "chev", "plain study")}` : ""}
@@ -312,12 +331,19 @@ function inputFields(a) {
     `<div class="end"><span class="muted">${state.workspace.ready ? "" : "Connect a model provider to run agents."}</span><button class="button primary" type="submit" ${state.workspace.ready ? "" : "disabled"}>Run ${esc(a.name)} ${icon("arrow")}</button></div>`
   );
 }
-function selfChecks(rounds) {
-  if (!rounds?.length) return "";
-  const unresolved = Object.values(rounds.at(-1).checks).some(
+function needsReview(rounds) {
+  return Object.values(rounds?.at(-1)?.checks ?? {}).some(
     (check) => check.decision === "revise",
   );
-  const summary = unresolved ? "Review needed" : "Agent self-check";
+}
+function runStatus(r) {
+  return r.status === "complete" && needsReview(r.rounds)
+    ? "Review needed"
+    : r.status;
+}
+function selfChecks(rounds) {
+  if (!rounds?.length) return "";
+  const summary = needsReview(rounds) ? "Review needed" : "Agent self-check";
   const checks = rounds
     .map(
       (round) => `<h4>Round ${round.number}</h4>
@@ -351,7 +377,7 @@ function runOutput(r) {
       );
     })
     .join("");
-  return `<div class="result"><div class="muted">${esc(runLabel(r))} · ${esc(r.status)}</div><p>${esc(r.question)}</p>
+  return `<div class="result"><div class="muted">${esc(runLabel(r))} · ${esc(runStatus(r))}</div><p>${esc(r.question)}</p>
     ${r.method?.lens && !["induction", "evidence"].includes(r.target) ? `<p>Lens · ${esc(r.method.lens)}</p>` : ""}
     ${r.focus ? `<p>Researcher input · ${esc(r.focus)}</p>` : ""}
     ${r.session ? button("Inspect input result", "run", "link", "plain", `data-id="${r.session}"`) : ""}
@@ -381,7 +407,7 @@ function agentPanel(a) {
 }
 function runRow(r) {
   return button(
-    runLabel(r) + " · " + r.status,
+    runLabel(r) + " · " + runStatus(r),
     "run",
     "journal",
     "row",
@@ -452,17 +478,19 @@ async function clickAction(el) {
   const { act, id, quote, index } = el.dataset;
   const s = state.study,
     w = state.workspace;
-  if (act === "menu") return $("sidebar").classList.toggle("open");
+  if (act === "menu") return menuOpener ? closeMenu() : openMenu(el);
   if (act === "close") return $("modal").close();
   if (act === "select") {
     $("modal").close();
-    $("sidebar").classList.remove("open");
+    const fromMenu = Boolean(menuOpener);
+    closeMenu();
     state.step = id;
     if (s) render();
     else {
       navigation();
       $("page").querySelector(".intro>div").innerHTML = setupHeader();
     }
+    if (fromMenu) $("page").focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
   if (act === "framework") framework();
@@ -583,18 +611,17 @@ async function clickAction(el) {
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-act]");
   if (el) clickAction(el).catch((err) => toast(err.message));
-  if (!e.target.closest("#sidebar,[data-act=menu]"))
-    $("sidebar").classList.remove("open");
+  if (!e.target.closest("#sidebar,[data-act=menu]")) closeMenu();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") $("sidebar").classList.remove("open");
+  if (e.key === "Escape") closeMenu();
 });
 document.addEventListener("change", (e) => {
   if (e.target.name !== "session" || !$("input-summary")) return;
   const r = state.study.runs.find((x) => x.id === e.target.value);
   $("input-summary").innerHTML = r
     ? `${esc(r.question)} · ${r.source_ids.length} original sources ${button("Inspect result", "run", "link", "plain", `data-id="${r.id}"`)}
-       ${r.rounds?.length && Object.values(r.rounds.at(-1).checks).some((check) => check.decision === "revise") ? "<strong>Review the open concerns in this result.</strong>" : ""}`
+       ${needsReview(r.rounds) ? "<strong>Review the open concerns in this result.</strong>" : ""}`
     : "";
 });
 async function submit(f) {
