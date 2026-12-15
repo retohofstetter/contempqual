@@ -107,11 +107,29 @@ class Sessions:
     def create(self, name="", *, owner):
         session_id = uuid4().hex
         with self.connect() as conn:
-            conn.execute(
-                "INSERT INTO sessions(id, name, owner) VALUES (?, ?, ?)",
-                (session_id, name or "Session " + session_id[:8], owner),
-            )
-        return self.open(session_id, owner=owner)
+            return self._insert_session(conn, session_id, name or "Session " + session_id[:8], owner)
+
+    def _insert_session(self, conn, session_id, name, owner):
+        conn.execute("INSERT INTO sessions(id, name, owner) VALUES (?, ?, ?)", (session_id, name, owner))
+        return Store(self, session_id, name)
+
+    def start_with_evidence(self, owner, store, doc):
+        """Create the session and first source together, or reopen a retried submission."""
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            previous = conn.execute(
+                """SELECT sessions.id, sessions.name FROM sessions
+                   JOIN studies ON studies.session_id=sessions.id
+                   WHERE sessions.owner=? AND studies.id=?""",
+                (owner, doc["id"]),
+            ).fetchone()
+            if previous:
+                store = Store(self, *previous)
+                return store, store._read(conn, doc["id"])
+            if not store:
+                store = self._insert_session(conn, uuid4().hex, doc["title"][:80], owner)
+            store._insert(conn, doc)
+            return store, doc
 
     def directory(self, owner):
         with self.connect() as conn:

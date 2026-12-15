@@ -36,7 +36,7 @@ TEAM = [
         skills={
             "Source comparison": "Contrast accounts with actions or events across sources and time. "
             "Cite both sides. Link records only when supported. With one source, identify a missing comparison.",
-            "Assumption check": "Name an assumption in the question, find a passage that challenges it "
+            "Assumption check": "Name an assumption in the research question or, if absent, in your reading of the sources. Find a passage that challenges it "
             "or identify what remains unverified. Separate observations from reports and speculation.",
         },
     ),

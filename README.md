@@ -36,8 +36,8 @@ The included Render Blueprint defines a single Python web service running Waitre
 
 1. Push this project to the repository root. In the [Render Dashboard](https://dashboard.render.com/), choose **New → Blueprint**, connect the repository, and review the service and disk charges.
 2. Supply a valid `OPENAI_API_KEY` in Render's environment prompt. The default hosted model is `gpt-6-astra`. For a different provider, configure a reachable HTTPS `CQ_MODEL_URL`, model alias, and provider credential before deploying.
-3. Deploy. Render checks `/healthz`. Open the service’s HTTPS URL and create a session directly on the Research desk.
-4. Choose **New study** and enter a research question. Choose a specialist in the left menu and start it with the Run button. Completed agent outputs appear in the research journal. The database lives on the mounted disk across redeploys.
+3. Deploy. Render checks `/healthz`. Open the service’s HTTPS URL and choose a specialist in the left menu.
+4. Add evidence and start the agent with the Run button. Completed agent outputs appear in the research journal. The database lives on the mounted disk across redeploys.
 
 The upgrade preserves previous public and link-only sessions in SQLite. Those records have no verified owner, so the application excludes them from listings and access by ID.
 
@@ -47,7 +47,9 @@ The interactive figure maps the five recommendations in *Contemporary Qualitativ
 
 ## Working on a study
 
-Enter a question and record the type and provenance of your material when creating a study. Each study supports up to 24 text sources and 18,000 source characters. Start any agent from the current sources or select an earlier result to use its original question, sources and findings.
+Paste text or choose **Upload file** to preview a DOCX, TXT, MD or CSV file up to 5 MB. Text files use UTF-8. Word files are sent to the application server for text extraction. Check the text before saving. **Add evidence** creates a private session automatically or uses the selected session. Add further sources from any agent. A title, question and source details are optional. Use **Sources** to edit the title and question later.
+
+Each study supports up to 24 text sources and 18,000 source characters. Start any agent from the current sources or select an earlier result to use its original question, sources and findings.
 
 1. **Evidence Agent** compares sources, questions assumptions and identifies an empirical puzzle.
 2. **Induction Agent** uses coding, comparison and abstraction from Generative Grounded Theory to build alternative explanations close to the data.

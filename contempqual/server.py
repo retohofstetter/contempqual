@@ -2,11 +2,15 @@
 
 import argparse
 import hashlib
+import io
 import os
 import json
 import mimetypes
 import re
 import secrets
+import xml.etree.ElementTree as ET
+import zipfile
+import zlib
 from dataclasses import asdict
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
@@ -165,6 +169,52 @@ def browser_owner(environ):
     return hashlib.sha256(token.encode()).hexdigest(), new_cookie
 
 
+def evidence_study(data, owner, session_id):
+    target = field(data, "agent", 24)
+    if target not in {agent.id for agent in STEPS}:
+        raise ValueError("Choose a research agent.")
+    request_id = field(data, "request_id", 64)
+    text = field(data, "text", CORPUS_LIMIT)
+    kind, provenance = source_metadata(data)
+    source_title = field(data, "title", 140, False)
+    title = field(data, "study_title", 140, False) or source_title
+    question = field(data, "question", 2000, False)
+    role = data.get("researcher_role", ROLES[0])
+    if role not in ROLES:
+        raise ValueError("Choose a researcher role.")
+    key = json.dumps([owner, session_id, request_id]).encode()
+    study_id = hashlib.sha256(key).hexdigest()[:32]
+    doc = new_study(title, question)
+    if not title:
+        doc["title"] = f"{BY_ID[target].name} ({doc['created'][:16].replace('T', ' ')} UTC)"
+    doc.update(id="study-" + study_id, entry_agent=target, researcher_role=role)
+    add_source(doc, source_title or kind + " 1", kind, field(data, "context", 600, False), text, provenance)
+    return doc
+
+
+def word_text(environ):
+    """Read paragraphs from a Word document without storing the uploaded file."""
+    raw = read_body(environ, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", 5_000_000)
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+            entry = archive.getinfo("word/document.xml")
+            if entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError("Save the file as a standard Word document or paste the text.")
+            if entry.file_size > 4_000_000:
+                raise ValueError("This document is too large. Paste a shorter excerpt.")
+            root = ET.fromstring(archive.read(entry))
+    except (zipfile.BadZipFile, ET.ParseError, RuntimeError, zlib.error, LookupError, EOFError):
+        raise ValueError("Cannot read this Word document. Paste the text instead.") from None
+    parts = []
+    for node in root.iter():
+        tag = node.tag.split("}")[-1]
+        if tag == "t":
+            parts.append(node.text or "")
+        elif tag in ("p", "br", "cr", "tab"):
+            parts.append("\t" if tag == "tab" else "\n")
+    return "".join(parts).strip()
+
+
 class Workspace:
     def __init__(self, sessions, model):
         self.sessions = sessions
@@ -179,6 +229,16 @@ class Workspace:
         try:
             if path == "/healthz" and method in ("GET", "HEAD"):
                 result = response(200, {"status": "ok"})
+            elif path == "/api/word-text" and method == "POST":
+                result = response(200, {"text": word_text(environ)})
+            elif path == "/api/evidence" and method == "POST":
+                session_id = environ.get("HTTP_X_CQ_SESSION", "")
+                store = self.sessions.open(session_id, owner=owner) if session_id else None
+                doc = evidence_study(read_json(environ), owner, session_id)
+                store, doc = self.sessions.start_with_evidence(owner, store, doc)
+                result = response(200, {
+                    "session_id": store.session_id, "session_name": store.name, "study": public_study(doc)
+                })
             elif path == "/api/sessions" and method == "POST":
                 name = field(read_json(environ), "name", 80, required=False)
                 result = response(201, {"id": self.sessions.create(name, owner=owner).session_id})
@@ -225,14 +285,18 @@ def static_asset(path):
     return response(200, asset.read_bytes(), mime)
 
 
-def read_json(environ):
+def read_body(environ, expected_type, max_size):
     content_type = environ.get("CONTENT_TYPE", "").split(";", 1)[0]
-    if environ.get("HTTP_SEC_FETCH_SITE") == "cross-site" or content_type != "application/json":
+    if environ.get("HTTP_SEC_FETCH_SITE") == "cross-site" or content_type != expected_type:
         raise PermissionError("Use this workspace to submit changes.")
     length = int(environ.get("CONTENT_LENGTH") or "0")
-    if not 0 < length <= 200000:
+    if not 0 < length <= max_size:
         raise ValueError("Request exceeds the supported size.")
-    data = json.loads(environ["wsgi.input"].read(length))
+    return environ["wsgi.input"].read(length)
+
+
+def read_json(environ):
+    data = json.loads(read_body(environ, "application/json", 200000))
     if not isinstance(data, dict):
         raise ValueError("Expected a JSON object.")
     return data
@@ -328,18 +392,27 @@ class StudyAPI:
             return
         if operation == ["question"]:
             question = field(data, "question", 2000)
-            reason = field(data, "reason", 1500)
             with store.edit(sid) as study:
                 previous = study["question"]
+                reason = field(data, "reason", 1500, required=bool(previous))
                 study["question"] = question
+                if not previous:
+                    event(study, "Researcher", f"Set the question to “{question}”.")
+                    return
                 event(
                     study,
                     "Researcher",
                     f"Revised the question from “{previous}” to “{question}”. Rationale: {reason}",
                 )
             return
-        if operation == ["sources"]:
+        if operation == ["title"]:
             title = field(data, "title", 140)
+            with store.edit(sid) as study:
+                study["title"] = title
+                event(study, "Researcher", f"Renamed the study to “{title}”.")
+            return
+        if operation == ["sources"]:
+            title = field(data, "title", 140, False)
             body = field(data, "text", CORPUS_LIMIT)
             kind, provenance = source_metadata(data)
             context = field(data, "context", 600, False)
@@ -347,7 +420,7 @@ class StudyAPI:
             with store.edit(sid) as s:
                 if request_id and request_id in s.get("source_requests", {}):
                     saved = s["sources"][s["source_requests"][request_id]]
-                    values = (title, body, kind, provenance, context)
+                    values = (title or saved["title"], body, kind, provenance, context)
                     if values != (saved["title"], saved["text"], saved["kind"], saved["provenance"], saved["context"]):
                         raise Conflict("This submission already saved a different source.")
                     return saved
@@ -360,6 +433,7 @@ class StudyAPI:
                     )
                 if request_id:
                     s.setdefault("source_requests", {})[request_id] = len(s["sources"])
+                title = title or f"{kind} {len(s['sources']) + 1}"
                 return add_source(s, title, kind, context, body, provenance)
         if operation == ["runs"]:
             rid = engine.start(
