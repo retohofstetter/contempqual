@@ -45,7 +45,7 @@ The interactive figure maps the five recommendations in *Contemporary Qualitativ
 
 ## Working on a study
 
-Enter a question and record the type and provenance of your material in **Study & sources**. Each study supports up to 24 text sources and 18,000 source characters. Start any agent from the current sources or select an earlier result to use its original question, sources and findings.
+Enter a question and record the type and provenance of your material when creating a study. Each study supports up to 24 text sources and 18,000 source characters. Start any agent from the current sources or select an earlier result to use its original question, sources and findings.
 
 1. **Evidence Agent** compares sources, questions assumptions and identifies an empirical puzzle.
 2. **Induction Agent** uses coding, comparison and abstraction from Generative Grounded Theory to build alternative explanations close to the data.

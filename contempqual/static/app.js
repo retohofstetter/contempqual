@@ -174,8 +174,7 @@ function closeMenu() {
 window.matchMedia("(max-width: 810px)").addEventListener("change", closeMenu);
 function navigation() {
   const { workspace: w, study: s } = state;
-  let html = stepButton("Study & sources", "material", "sources");
-  html += "<h3>Research steps</h3>";
+  let html = "<h3>Research steps</h3>";
   for (const [index, a] of w.agents.entries()) {
     const active = ongoing()?.active.includes(a.id);
     const done = s?.runs.some((r) => r.outputs[a.id]);
@@ -195,7 +194,8 @@ function navigation() {
      <div class="spacer"></div>${button("Framework", "framework", "framework", "plain")}${s ? button("Journal", "journal", "journal", "plain") : ""}`;
 }
 function header(stage, title, description) {
-  return `<div class="eyebrow">${esc(stage)}</div><h1>${esc(title)}</h1>${description ? `<p class="lede">${esc(description)}</p>` : ""}`;
+  const label = stage ? `<div class="eyebrow">${esc(stage)}</div>` : "";
+  return `${label}<h1>${esc(title)}</h1>${description ? `<p class="lede">${esc(description)}</p>` : ""}`;
 }
 function setupHeader() {
   const selected = agent(state.step);
@@ -227,7 +227,7 @@ function sourceRow(src) {
 function material() {
   const s = state.study,
     w = state.workspace;
-  return `${header("Study & sources", s.title, s.question)}
+  return `${header("", s.title, s.question)}
   <div class="actions">${button("Edit question", "question", "journal")}${button(s.researcher_role, "role", "team")}</div>
   ${
     s.parent
@@ -270,6 +270,8 @@ function inputFields(a) {
   if (a.id === "writer" || Object.keys(a.skills).length) {
     const options = eligible(a).map((r) => [r.id, runLabel(r)]);
     const optional = a.id !== "writer";
+    if (optional)
+      fields += `<div class="brief">${esc(s.question)} ${button("Sources (" + s.sources.length + ")", "select", "sources", "plain", 'data-id="material"')}</div>`;
     if (!options.length && !optional) {
       return "<p>Run a research agent first, then select its result here.</p>";
     }
@@ -286,8 +288,6 @@ function inputFields(a) {
         !optional,
       );
       fields += `<div id="input-summary" class="muted"></div>`;
-    } else {
-      fields += `<div class="brief">${esc(s.question)} ${button("Sources (" + s.sources.length + ")", "select", "sources", "plain", 'data-id="material"')}</div>`;
     }
   } else if (a.id !== "twin") {
     fields += `<div class="brief">${icon("sources")} ${s.sources.length} sources ${button("View material", "select", "chev", "plain", 'data-id="material"')}</div>`;
@@ -312,7 +312,7 @@ function inputFields(a) {
       (x) => x.kind === "Interview" && x.provenance === "Empirical material",
     );
     if (!interviews.length)
-      return `<p>Add a consented US interview in Study &amp; sources to pilot a question.</p>`;
+      return `<p>Add a consented US interview to pilot a question.</p>${button("Add interview", "select", "plus", "button", 'data-id="material"')}`;
     fields +=
       fieldSelect(
         "Digital Twins (US Sample)",
