@@ -24,7 +24,7 @@ llama-server -m /path/to/Qwen3-4B-Instruct-2507-Q4_K_M.gguf \
   -np 2 -c 32768 --jinja
 ```
 
-To use OpenAI instead, unset `CQ_MODEL_URL`, supply `OPENAI_API_KEY` in the server environment, and set `CQ_MODEL=gpt-6-astra`. Source texts, study context, and relevant handoffs go to the configured inference provider. With no provider configured, the workspace still supports managing sources and viewing the framework.
+To use OpenAI instead, unset `CQ_MODEL_URL`, supply `OPENAI_API_KEY` in the server environment, and set `CQ_MODEL=gpt-6.2-sol`. Source texts, study context, and relevant handoffs go to the configured inference provider. With no provider configured, the workspace still supports managing sources and viewing the framework.
 
 The server binds to loopback by default and stores study records in `.data/workspace.sqlite3`. Use `--db` to choose a different location. Run one application process per database. The Research desk opens at the root URL. Creating a study starts a private session. Use **Sessions** to switch between sessions in the same browser.
 
@@ -35,7 +35,7 @@ Access depends on an HttpOnly session cookie shared by tabs in the same browser 
 The included Render Blueprint defines a single Python web service running Waitress and a persistent 1 GB disk for SQLite. It selects the paid 512 MB web service. Model inference runs at the configured provider.
 
 1. Push this project to the repository root. In the [Render Dashboard](https://dashboard.render.com/), choose **New → Blueprint**, connect the repository, and review the service and disk charges.
-2. Supply a valid `OPENAI_API_KEY` in Render's environment prompt. The default hosted model is `gpt-6-astra`. For a different provider, configure a reachable HTTPS `CQ_MODEL_URL`, model alias, and provider credential before deploying.
+2. Supply a valid `OPENAI_API_KEY` in Render's environment prompt. The default hosted model is `gpt-6.2-sol`. For a different provider, configure a reachable HTTPS `CQ_MODEL_URL`, model alias, and provider credential before deploying.
 3. Deploy. Render checks `/healthz`. Open the service’s HTTPS URL and choose a specialist in the left menu.
 4. Add evidence and start the agent with the Run button. Completed agent outputs appear in the research journal. The database lives on the mounted disk across redeploys.
 
