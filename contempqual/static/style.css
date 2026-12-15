@@ -168,14 +168,6 @@ summary {
 summary + * {
   margin-top: 14px;
 }
-.tools {
-  border-top: 1px solid var(--line);
-  margin-top: 22px;
-  padding-top: 16px;
-}
-.tools summary {
-  padding: 8px 12px;
-}
 .skills,
 .checks,
 .source-form {
@@ -302,6 +294,17 @@ p {
   display: grid;
   gap: 18px;
 }
+.source-options {
+  display: grid;
+  gap: 14px;
+}
+.file-picker {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
 .pair {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -332,7 +335,6 @@ textarea {
   min-height: 90px;
   resize: vertical;
 }
-textarea[name="material"],
 textarea[name="text"] {
   min-height: 152px;
 }
@@ -444,6 +446,16 @@ small {
 }
 .brief button {
   margin-left: auto;
+}
+.evidence-brief {
+  flex-wrap: wrap;
+}
+.evidence-brief span {
+  flex: 1 1 180px;
+  overflow-wrap: anywhere;
+}
+.evidence-brief button {
+  margin-left: 0;
 }
 .tag {
   padding: 6px 10px;

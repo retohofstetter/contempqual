@@ -54,7 +54,7 @@ def add_source(s, title, kind, origin, body, provenance, *, url=None):
     if url:
         source["url"] = url
     s["sources"].append(source)
-    event(s, "Data Collection Agent" if url else "Researcher", "Added " + source["id"] + " · " + title)
+    event(s, "Data Collection Agent" if url else "Researcher", f"Added {source['id']} ({title})")
     return source
 
 
@@ -75,6 +75,10 @@ class Sessions:
                 conn.execute("UPDATE studies SET session_id=?", (uuid4().hex,))
             conn.execute("CREATE INDEX IF NOT EXISTS studies_session ON studies(session_id)")
             conn.execute("CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, name TEXT)")
+            if "owner" not in {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}:
+                # Previously public session IDs cannot establish ownership.
+                conn.execute("ALTER TABLE sessions ADD COLUMN owner TEXT")
+            conn.execute("CREATE INDEX IF NOT EXISTS sessions_owner ON sessions(owner)")
             # Preserve old link-only sessions, including those containing just the retired demo.
             conn.execute("INSERT OR IGNORE INTO sessions(id) SELECT DISTINCT session_id FROM studies")
             interrupted = conn.execute("""
@@ -100,20 +104,43 @@ class Sessions:
         finally:
             conn.close()
 
-    def create(self, name=""):
+    def create(self, name="", *, owner):
         session_id = uuid4().hex
         with self.connect() as conn:
-            conn.execute("INSERT INTO sessions VALUES (?, ?)", (session_id, name or "Session " + session_id[:8]))
-        return self.open(session_id)
+            return self._insert_session(conn, session_id, name or "Session " + session_id[:8], owner)
 
-    def directory(self):
+    def _insert_session(self, conn, session_id, name, owner):
+        conn.execute("INSERT INTO sessions(id, name, owner) VALUES (?, ?, ?)", (session_id, name, owner))
+        return Store(self, session_id, name)
+
+    def start_with_evidence(self, owner, store, doc):
+        """Create the session and first source together, or reopen a retried submission."""
         with self.connect() as conn:
-            rows = conn.execute("SELECT id, name FROM sessions WHERE name IS NOT NULL ORDER BY rowid DESC")
+            conn.execute("BEGIN IMMEDIATE")
+            previous = conn.execute(
+                """SELECT sessions.id, sessions.name FROM sessions
+                   JOIN studies ON studies.session_id=sessions.id
+                   WHERE sessions.owner=? AND studies.id=?""",
+                (owner, doc["id"]),
+            ).fetchone()
+            if previous:
+                store = Store(self, *previous)
+                return store, store._read(conn, doc["id"])
+            if not store:
+                store = self._insert_session(conn, uuid4().hex, doc["title"][:80], owner)
+            store._insert(conn, doc)
+            return store, doc
+
+    def directory(self, owner):
+        with self.connect() as conn:
+            rows = conn.execute("SELECT id, name FROM sessions WHERE owner=? ORDER BY rowid DESC", (owner,))
             return [{"id": sid, "name": name} for sid, name in rows]
 
-    def open(self, session_id):
+    def open(self, session_id, *, owner):
         with self.connect() as conn:
-            row = conn.execute("SELECT name FROM sessions WHERE id=?", (session_id,)).fetchone()
+            row = conn.execute(
+                "SELECT name FROM sessions WHERE id=? AND owner=?", (session_id, owner)
+            ).fetchone()
             if not row:
                 raise KeyError("Session not found.")
         return Store(self, session_id, row[0])
@@ -124,10 +151,6 @@ class Store:
         self.sessions = sessions
         self.session_id = session_id
         self.name = name
-
-    def publish(self, name):
-        with self.sessions.connect() as conn:
-            conn.execute("UPDATE sessions SET name=? WHERE id=? AND name IS NULL", (name, self.session_id))
 
     def _insert(self, conn, doc):
         conn.execute(
@@ -155,7 +178,7 @@ class Store:
             if str(index) in links:
                 return self._read(conn, links[str(index)])
             links[str(index)] = child["id"]
-            event(parent, "Researcher", "Opened follow-up study · " + child["title"])
+            event(parent, "Researcher", "Opened follow-up study " + child["title"])
             self._insert(conn, child)
             self._save(conn, parent)
             return child
