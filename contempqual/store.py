@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from .agents import DEFAULT_METHOD, ROLES
+
 CORPUS_LIMIT = 18000
 SOURCE_LIMIT = 24
 
@@ -26,14 +28,14 @@ def new_study(title, question, parent=None, demo=False):
         "id": uid("study"),
         "title": title,
         "question": question,
+        "method": dict(DEFAULT_METHOD),
+        "researcher_role": ROLES[0],
         "parent": parent,
         "demo": demo,
         "created": now(),
         "sources": [],
         "runs": [],
-        "messages": [],
         "journal": [],
-        "chat_busy": False,
     }
     event(doc, "Researcher", "Opened this study.")
     return doc
@@ -52,7 +54,7 @@ def add_source(s, title, kind, origin, body, provenance, *, url=None):
     if url:
         source["url"] = url
     s["sources"].append(source)
-    event(s, "Orchestrator" if url else "Researcher", "Added " + source["id"] + " · " + title)
+    event(s, "Data Collection Agent" if url else "Researcher", "Added " + source["id"] + " · " + title)
     return source
 
 
@@ -175,7 +177,10 @@ class Store:
         """, (self.session_id, sid)).fetchone()
         if not row:
             raise KeyError("Study not found.")
-        return json.loads(row[0])
+        study = json.loads(row[0])
+        study.setdefault("method", dict(DEFAULT_METHOD))
+        study.setdefault("researcher_role", ROLES[0])
+        return study
 
     @contextmanager
     def edit(self, sid):

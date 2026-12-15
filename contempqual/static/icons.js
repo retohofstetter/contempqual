@@ -1,4 +1,7 @@
 const iconPaths = {
+  twin: "<circle cx='8' cy='8' r='4'/><path d='M2 20a6 6 0 0 1 12 0M16 4a4 4 0 0 1 0 8m0 2a6 6 0 0 1 6 6'/>",
+  ggt: "<circle cx='12' cy='5' r='3'/><circle cx='5' cy='18' r='3'/><circle cx='19' cy='18' r='3'/><path d='M12 8v4H5v3m7-3h7v3'/>",
+  writer: "<path d='M4 20h16M5 15l1-4 9-9 4 4-9 9-5 1zm8-11 4 4'/>",
   desk: "<rect x='3' y='4' width='18' height='16' rx='2'/><path d='M3 9h18M9 9v11'/>",
   team: "<circle cx='12' cy='5' r='2'/><circle cx='5' cy='18' r='2'/><circle cx='19' cy='18' r='2'/><path d='M12 7v5M5 16v-4h14v4'/>",
   sources: "<path d='M4 4h4v16H4zM10 4h4v16h-4zM16 5l3-1 3 15-3 1z'/>",
@@ -13,8 +16,9 @@ const iconPaths = {
   theorist: "<path d='M8 15c-4-5 0-11 4-11s8 6 4 11l-2 2h-4zM10 20h4'/>",
   critic: "<path d='m12 3 8 3v6c0 4-4 7-8 9-4-2-8-5-8-9V6zM12 8v5m0 3h.01'/>",
   designer: "<path d='m3 17 11-11 4 4L7 21H3zm10-10 4 4m1-8 3 3-2 2'/>",
-  orchestrator:
-    "<path d='m12 2 2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z'/>",
+  induction: "<path d='M4 19h16M12 16V4m-5 5 5-5 5 5'/>",
+  contrast: "<path d='M12 21v-7L4 6m0 6V6h6m2 8 8-8m-6 0h6v6'/>",
+  lens: "<circle cx='9' cy='12' r='7'/><circle cx='15' cy='12' r='7'/>",
   folder: "<path d='M3 7V5h7l2 2h9v12H3z'/>",
   down: "<path d='M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4'/>",
   arrow: "<path d='M4 12h15m-6-6 6 6-6 6'/>",

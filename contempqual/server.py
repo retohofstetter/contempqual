@@ -9,7 +9,7 @@ from http import HTTPStatus
 from pathlib import Path
 from wsgiref.simple_server import make_server
 
-from .agents import BY_ID, FRAMEWORK, TEAM
+from .agents import BY_ID, FRAMEWORK, METHODS, ROLES, SECTIONS, TEAM
 from .engine import Conflict, Engine, run_by_id
 from .provider import Model, ModelError
 from .store import CORPUS_LIMIT, SOURCE_LIMIT, Sessions, add_source, event, new_study
@@ -19,6 +19,8 @@ KINDS = [
     "Interview",
     "Diary",
     "Field note",
+    "Observation",
+    "Memo",
     "Review",
     "Interaction log",
     "Media transcript",
@@ -35,21 +37,34 @@ def field(data, key, limit, required=True):
     return value.strip()
 
 
+def source_metadata(data):
+    kind = field(data, "kind", 60)
+    provenance = field(data, "provenance", 60)
+    if kind not in KINDS or provenance not in PROVENANCE:
+        raise ValueError("Select a source type and provenance.")
+    if kind == "Memo" and provenance == "Empirical material":
+        provenance = "Researcher memo"
+    return kind, provenance
+
+
 def summary(s):
     return {k: s[k] for k in ("id", "title", "demo", "created")}
 
 
 def public_study(s):
     for r in s["runs"]:
+        r.pop("handoffs", None)
         r["attempt_count"] = len(r.pop("attempts"))
         r["source_ids"] = [src["id"] for src in r.pop("sources")]
-    for m in s["messages"]:
-        m.pop("trace", None)
+    s.pop("messages", None)
+    s.pop("chat_busy", None)
     return s
 
 
 def report(s):
     lines = ["# " + s["title"], "", s["question"], ""]
+    if s.get("method"):
+        lines += [s["method"]["name"], s["method"]["lens"], s["researcher_role"], ""]
     if s["demo"]:
         lines += ["Demonstration study using fictional material.", ""]
     if s["parent"]:
@@ -74,6 +89,15 @@ def report(s):
             "",
             ("Automatic topic focus: " if r.get("topic_start") else "Researcher focus: ") + r["focus"],
         ]
+        if r.get("method"):
+            lines += [r["method"]["name"], r["method"]["lens"], r["researcher_role"]]
+        if r.get("session"):
+            label = "Draft based on analysis session " if r["target"] == "writer" else "Input analysis "
+            lines += ["", label + r["session"]]
+        if r.get("direction"):
+            lines.append(r["direction"])
+        if r["target"] == "twin":
+            lines += ["", "Simulated pilot only. Verify against real interviews."]
         for role in TEAM:
             out = r["outputs"].get(role.id)
             if not out:
@@ -84,6 +108,22 @@ def report(s):
                 lines += [f"> {c['quote']} [{c['source_id']}]" for c in item["evidence"]]
         if r["review"]:
             lines += ["", "### Researcher interpretation", "", r["review"]["interpretation"]]
+    return "\n".join(lines) + "\n"
+
+
+def manuscript(study, run):
+    if run["status"] != "complete" or "writer" not in run["outputs"]:
+        raise KeyError("Draft not available.")
+    lines = ["# " + study["title"] + " [^1]", "", run["question"]]
+    if study["demo"] or any(src["provenance"] == "Fictional example" for src in run["sources"]):
+        lines += ["", "This draft draws on fictional material."]
+    for item in run["outputs"]["writer"]["result"]["items"]:
+        lines += ["", "## " + item["section"], "", item["draft"], ""]
+        lines += [f"> {c['quote']} [{c['source_id']}]" for c in item["evidence"]]
+    lines += [
+        "",
+        f"[^1]: The researcher selected analysis session {run['session']} and these sections for the Writing Agent to draft. Check the interpretation and citations against the source material.",
+    ]
     return "\n".join(lines) + "\n"
 
 
@@ -183,6 +223,9 @@ class StudyAPI:
                     "session_name": self.store.name if self.store else None,
                     "agents": [asdict(a) for a in TEAM],
                     "framework": FRAMEWORK,
+                    "methods": METHODS,
+                    "roles": ROLES,
+                    "sections": SECTIONS,
                     "model": self.model.name,
                     "ready": self.model.ready,
                     "kinds": KINDS,
@@ -197,6 +240,11 @@ class StudyAPI:
             s = self.store.get(parts[2])
             if len(parts) == 3:
                 return response(200, public_study(s))
+            if len(parts) == 6 and parts[3] == "runs" and parts[5] == "draft":
+                run = run_by_id(s, parts[4])
+                return response(
+                    200, manuscript(s, run).encode(), "text/markdown; charset=utf-8", "contempqual-draft.md"
+                )
             if parts[3:] == ["audit"]:
                 return response(200, s, filename="contempqual-audit.json")
             if parts[3:] == ["report"]:
@@ -214,18 +262,38 @@ class StudyAPI:
             raise KeyError("Unknown endpoint.")
         if len(path) == 2:
             doc = new_study(field(data, "title", 140), field(data, "question", 2000))
+            role = data.get("researcher_role", ROLES[0])
+            if role not in ROLES:
+                raise ValueError("Choose a researcher role.")
+            doc["researcher_role"] = role
             material = field(data, "material", CORPUS_LIMIT, False)
             if material:
-                add_source(doc, "Initial study material", "Document", "Supplied at study creation", material, "Empirical material")
+                kind, provenance = source_metadata({"kind": "Document", "provenance": PROVENANCE[0], **data})
+                add_source(doc, "Initial study material", kind, "Supplied at study creation", material, provenance)
             store.create(doc)
-            engine.begin_topic(doc["id"])
             return summary(doc)
         if len(path) < 4:
             raise KeyError("Unknown endpoint.")
         sid, operation = path[2], path[3:]
         if operation == ["open"]:
-            engine.begin_topic(sid)
             return public_study(store.get(sid))
+        if operation == ["role"]:
+            role = field(data, "researcher_role", 60)
+            if role not in ROLES:
+                raise ValueError("Choose a researcher role.")
+            with store.edit(sid) as study:
+                study["researcher_role"] = role
+                event(study, "Researcher", "Selected role · " + role)
+            return
+        if operation == ["method"]:
+            name = field(data, "name", 60)
+            if name not in METHODS:
+                raise ValueError("Select an abductive method.")
+            lens = field(data, "lens", 1000) if name == METHODS[1] else ""
+            with store.edit(sid) as study:
+                study["method"] = {"name": name, "lens": lens}
+                event(study, "Researcher", "Selected " + name + (" · " + lens if lens else ""))
+            return
         if operation == ["question"]:
             question = field(data, "question", 2000)
             reason = field(data, "reason", 1500)
@@ -241,9 +309,7 @@ class StudyAPI:
         if operation == ["sources"]:
             title = field(data, "title", 140)
             body = field(data, "text", CORPUS_LIMIT)
-            kind, provenance = field(data, "kind", 60), field(data, "provenance", 60)
-            if kind not in KINDS or provenance not in PROVENANCE:
-                raise ValueError("Select a source type and provenance.")
+            kind, provenance = source_metadata(data)
             with store.edit(sid) as s:
                 if (
                     sum(len(x["text"]) for x in s["sources"]) + len(body) > CORPUS_LIMIT
@@ -253,15 +319,23 @@ class StudyAPI:
                         "A study supports up to 24 sources and 18,000 characters of source text."
                     )
                 return add_source(s, title, kind, field(data, "context", 600, False), body, provenance)
-        if operation == ["chat"]:
-            return engine.chat(sid, field(data, "message", 2000))
         if operation == ["runs"]:
-            rid = engine.start(sid, field(data, "target", 24), field(data, "focus", 2000, False))
+            rid = engine.start(
+                sid,
+                field(data, "target", 24),
+                field(data, "focus", 2000, False),
+                session=data.get("session"),
+                sections=data.get("sections"),
+                source_id=data.get("source_id"),
+                consent=data.get("consent"),
+                direction=field(data, "direction", 20, False),
+                lens=field(data, "lens", 1000, False),
+                interpretation=field(data, "interpretation", 3000, False),
+                search=data.get("search"),
+            )
             return {"id": rid}
         if len(operation) == 3 and operation[0] == "runs":
             rid, verb = operation[1:]
-            if verb == "review":
-                return engine.review(sid, rid, field(data, "interpretation", 3000))
             if verb == "retry":
                 return engine.retry(sid, rid)
             if verb == "follow-up":
@@ -288,13 +362,8 @@ class StudyAPI:
                     "interpretation_author": review["author"] if review else BY_ID["theorist"].name,
                     "plan": plan,
                 }
-                start_analysis = data.get("start_analysis") is True
-                if start_analysis:
-                    engine.require_model()
-                title = plan["question"][:140] if start_analysis else field(data, "title", 140)
+                title = field(data, "title", 140, False) or plan["question"][:140]
                 child = store.create_followup(sid, rid, index, new_study(title, plan["question"], parent))
-                if start_analysis:
-                    engine.begin_topic(child["id"], start_followup=True)
                 return summary(child)
         raise KeyError("Unknown endpoint.")
 
