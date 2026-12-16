@@ -27,10 +27,9 @@ const stamp = (at) =>
 const apiRoot = () => "/api/studies/" + state.study.id;
 let sessionId = new URLSearchParams(location.hash.slice(1)).get("session");
 const validSessionId = /^[a-f0-9]{32}$/;
-async function apiFetch(path, data) {
+async function apiFetch(path, data, session = sessionId) {
   const headers = {};
-  if (sessionId && path !== "/api/sessions")
-    headers["X-CQ-Session"] = sessionId;
+  if (session && path !== "/api/sessions") headers["X-CQ-Session"] = session;
   const options = { headers };
   if (data !== undefined) {
     options.method = "POST";
@@ -59,8 +58,8 @@ async function apiFetch(path, data) {
   }
   return response;
 }
-async function request(path, data) {
-  const response = await apiFetch(path, data);
+async function request(path, data, session) {
+  const response = await apiFetch(path, data, session);
   return response.json().catch(() => {
     throw new Error(
       "ContempQual could not confirm the request. Please try again.",
@@ -84,6 +83,10 @@ function toast(text) {
   toastTimer = setTimeout(() => ($("toast").textContent = ""), 5500);
 }
 function dialog(title, html) {
+  $("modal").classList.toggle(
+    "framework",
+    title === "ContempQual: Research Framework",
+  );
   $("dialog-body").innerHTML =
     `<div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2>${button("", "close", "close", "iconbtn", 'aria-label="Close dialog"')}</div>${html}`;
   if (!$("modal").open) $("modal").showModal();
@@ -160,28 +163,34 @@ function setupHeader() {
   const selected = agent(state.step);
   return header(selected.name, selected.stage, selected.task);
 }
-function setup() {
-  return `<div class="intro"><div>${setupHeader()}</div><img src="/fieldwork.webp" alt=""></div>
-  ${evidenceForm()}`;
+function evidenceIntro() {
+  return `<div class="intro"><div>${setupHeader()}</div><img src="/fieldwork.webp" alt=""></div>`;
 }
-function evidenceForm() {
+function evidenceForm(entry = false) {
   const { workspace: w, study: s } = state;
   const limit =
     18000 - (s?.sources || []).reduce((n, x) => n + x.text.length, 0);
   const settings = s
-    ? ""
+    ? entry && !s.question
+      ? area("Research question", "question", 2000, "", false)
+      : ""
     : `
     <label class="formfield">Study title<input name="study_title" maxlength="140"></label>
     ${area("Research question", "question", 2000, "", false)}
     ${fieldSelect("Researcher role", "researcher_role", w.roles)}`;
-  return `<form class="sheet" data-form="${s ? "sources" : "new"}">
+  return `<form class="sheet ${entry ? "entry" : ""}" data-form="${s ? "sources" : "new"}">
+    ${entry ? `<label class="formfield">Phenomenon or research interest (optional)<input name="phenomenon" maxlength="2000" value="${esc(s?.phenomenon)}" placeholder="Describe the phenomenon you would like to explore"></label>` : ""}
     <div class="file-picker">
-      <button type="button" class="button" data-act="upload">${icon("file")} Upload file</button>
-      <input type="file" hidden accept=".docx,.txt,.md,.csv" aria-label="Evidence file">
+      <div class="research-actions">
+        ${button("Upload files", "upload", "upload")}
+        ${entry ? button("Select existing evidence", "existing", "curator") + button("Explore potential sources", "explore", "analysis") : ""}
+      </div>
+      <input type="file" hidden multiple accept=".docx,.txt,.md,.csv" aria-label="Evidence file">
       <span class="muted" role="status">DOCX, TXT, MD or CSV</span>
     </div>
-    <label class="formfield">Evidence<textarea name="text" required data-limit="${limit}" placeholder="Paste an interview, observation or other source here"></textarea></label>
-    <details><summary>${s ? "Source details" : "Source details and research question"} (optional)</summary>
+    <label class="formfield">Evidence<textarea name="text" required data-limit="${limit}" placeholder="Paste interviews, observations, reviews, or other empirical material"></textarea></label>
+    <div class="more-files"></div>
+    <details><summary>${settings ? "Source details and research question" : "Source details"} (optional)</summary>
       <div class="source-options">
         <div class="pair">${fieldSelect("Source type", "kind", w.kinds, "Document")}${fieldSelect("Provenance", "provenance", w.provenance)}</div>
         <label class="formfield">Source title<input name="title" maxlength="140"></label>
@@ -190,7 +199,7 @@ function evidenceForm() {
       </div>
     </details>
     <div class="form-error" role="alert"></div>
-    <div class="end"><span class="muted">${s ? limit + " characters available" : "Private to this browser session."}</span><button class="button primary" type="submit">${s ? "Add source" : "Add evidence"} ${icon("arrow")}</button></div>
+    <div class="end"><span class="muted">${s && !entry ? limit + " characters available" : ""}</span><button class="button primary" type="submit">${s && !entry ? "Add source" : "Add evidence"} ${icon("arrow")}</button></div>
   </form>`;
 }
 function sourceRow(src) {
@@ -217,84 +226,6 @@ function runLabel(r) {
   return [title, r.direction, stamp(r.at), r.id.slice(-5)]
     .filter(Boolean)
     .join(", ");
-}
-function eligible(a) {
-  return state.study.runs
-    .filter((r) => {
-      if (!["complete", "review"].includes(r.status)) return false;
-      if (a.id === "writer")
-        return !["writer", "twin", "curator"].includes(r.target);
-      return r.target === a.id || a.inputs.some((id) => r.outputs[id]);
-    })
-    .reverse();
-}
-function inputFields(a) {
-  const s = state.study;
-  if (!s.sources.length && a.id !== "curator")
-    return `<p>Add text about the phenomenon before running this agent.</p>${button("Add material", "select", "plus", "button", 'data-id="material"')}`;
-  let fields = "";
-  if (a.id === "writer" || Object.keys(a.skills).length) {
-    const options = eligible(a).map((r) => [r.id, runLabel(r)]);
-    const optional = a.id !== "writer";
-    if (optional) fields += evidenceBrief(s);
-    if (!options.length && !optional) {
-      return "<p>Run a research agent first, then select its result here.</p>";
-    }
-    if (options.length) {
-      options.unshift([
-        "",
-        optional ? "Current sources only" : "Choose a result…",
-      ]);
-      fields += fieldSelect(
-        optional ? "Evidence base" : "Analysis session",
-        "session",
-        options,
-        "",
-        !optional,
-      );
-      fields += `<div id="input-summary" class="muted"></div>`;
-    }
-  } else if (a.id !== "twin") {
-    fields += `<div class="brief">${icon("sources")} ${s.sources.length} sources ${button("View material", "select", "chev", "plain", 'data-id="material"')}</div>`;
-  }
-  if (a.id === "curator" && state.workspace.provider === "OpenAI")
-    fields += `<label class="choice"><input type="checkbox" name="search"> Search public pages for excerpts using the study title and question</label>`;
-  if (a.id === "theorist") {
-    fields += `<div class="pair">${fieldSelect("Direction", "direction", [
-      ["Divergence", "Divergence (seek rivals)"],
-      ["Convergence", "Convergence (combine accounts)"],
-    ])}
-      <label class="formfield">Enabling theory (optional)<input name="lens" maxlength="1000" placeholder="Phenomenon-centered by default" value="${esc(s.method.lens)}"></label></div>`;
-  }
-  if (a.id === "designer")
-    fields += area(
-      "What have you learned, and what remains unclear?",
-      "interpretation",
-      3000,
-    );
-  if (a.id === "twin") {
-    const interviews = s.sources.filter(
-      (x) => x.kind === "Interview" && x.provenance === "Empirical material",
-    );
-    if (!interviews.length)
-      return `<p>Add a consented US interview to pilot a question.</p>${button("Add interview", "select", "plus", "button", 'data-id="material"')}`;
-    fields +=
-      fieldSelect(
-        "Digital Twins (US Sample)",
-        "source_id",
-        interviews.map((src) => [src.id, src.title]),
-      ) +
-      `<label class="choice"><input type="checkbox" name="consent" required>I confirm this US participant consented to AI simulation.</label>`;
-  }
-  if (a.id === "writer")
-    fields += `<fieldset><legend>Manuscript sections</legend>${state.workspace.sections.map((section) => `<label class="choice"><input type="checkbox" name="sections" value="${section}">${section}</label>`).join("")}</fieldset><small>* The Writing Agent drafts the selected sections from the analysis session you choose.</small>`;
-  const prompt =
-    a.id === "twin" ? "Pilot question" : "Instructions or feedback (optional)";
-  return (
-    fields +
-    area(prompt, "focus", 2000, "", a.id === "twin") +
-    `<div class="end"><span class="muted">${state.workspace.ready ? "" : "Connect a model provider to run agents."}</span><button class="button primary" type="submit" ${state.workspace.ready ? "" : "disabled"}>Run ${esc(a.name)} ${icon("arrow")}</button></div>`
-  );
 }
 function evidenceBrief(s) {
   const question = s.question
@@ -336,7 +267,7 @@ function runOutput(r) {
     .map(([id, out]) => {
       const a = agent(id);
       return (
-        `<h3>${esc(a.artifact)}</h3>` +
+        `<h3>${r.explore ? "Potential sources" : esc(a.artifact)}</h3>` +
         out.result.items
           .map(
             (
@@ -344,6 +275,7 @@ function runOutput(r) {
               index,
             ) => `<article><h4>${esc(item[a.heading])}</h4><p class="preserve">${esc(item[a.body])}</p>
     ${item.evidence.map((c) => `<button type="button" class="citation" data-act="source" data-id="${esc(c.source_id)}" data-quote="${esc(c.quote)}">“${esc(c.quote)}” <strong>${esc(c.source_id)}</strong></button>`).join("")}
+    ${!ongoing() && !r.explore && ["analysis", "induction", "evidence"].includes(id) && r.target === id ? button("Use in Abduction", "handoff", "theorist", "button", `data-id="${r.id}" data-index="${index}"`) : ""}
     ${id === "designer" ? button("Open follow-up study", "follow", "plus", "button", `data-id="${r.id}" data-index="${index}"`) : ""}</article>`,
           )
           .join("")
@@ -351,7 +283,11 @@ function runOutput(r) {
     })
     .join("");
   return `<div class="result"><div class="muted">${esc(runLabel(r))} (${esc(runStatus(r))})</div><p>${esc(r.question)}</p>
-    ${r.method?.lens && !["induction", "evidence"].includes(r.target) ? `<p><strong>Lens</strong><br>${esc(r.method.lens)}</p>` : ""}
+    ${r.approach ? `<p><strong>Analytical approach</strong><br>${esc(r.approach)}</p>` : ""}
+    ${r.word_counts ? `<details><summary>Word counts</summary><p>Top 20 tokens, case-folded letter sequences across the selected sources.</p>${r.word_counts.map(([word, count]) => `<div>${esc(word)} (${count})</div>`).join("")}</details>` : ""}
+    ${r.context ? `<p><strong>Researcher context</strong><br>${esc(r.context)}</p>` : ""}
+    ${r.progression?.length ? `<p>${esc(r.progression.join(", "))}</p>` : ""}
+    ${r.method?.lens && !["analysis", "induction", "evidence", "designer"].includes(r.target) ? `<p><strong>Lens</strong><br>${esc(r.method.lens)}</p>` : ""}
     ${r.focus ? `<p><strong>Researcher input</strong><br>${esc(r.focus)}</p>` : ""}
     ${r.session ? button("Inspect input result", "run", "link", "plain", `data-id="${r.session}"`) : ""}
     ${r.target === "twin" ? "<p><strong>Simulated response (pilot only)</strong></p>" : ""}
@@ -359,13 +295,18 @@ function runOutput(r) {
     ${r.error ? `<p role="alert">${esc(r.error)}</p>${r.manual && !ongoing() ? button("Retry this agent", "retry", "arrow", "button", `data-id="${r.id}"`) : ""}` : ""}
     ${selfChecks(r.rounds)}
     ${outputs}
-    ${r.status === "complete" && state.workspace.agents.some((a) => a.id === r.target) && !ongoing() ? button("Refine with feedback", "refine", "journal", "button", `data-id="${r.id}"`) : ""}
+    ${r.status === "complete" && !r.explore && state.workspace.agents.some((a) => a.id === r.target) && !ongoing() ? button("Refine with feedback", "refine", "journal", "button", `data-id="${r.id}"`) : ""}
     ${r.outputs.writer ? button("Download draft", "download", "down", "button", `data-id="runs/${r.id}/draft"`) : ""}
   </div>`;
 }
 function agentPanel(a) {
-  const results = state.study.runs
-    .filter((r) => r.target === a.id || r.outputs[a.id])
+  const results = (state.study?.runs || [])
+    .filter(
+      (r) =>
+        r.target === a.id ||
+        r.outputs[a.id] ||
+        (a.id === "analysis" && r.target === "induction"),
+    )
     .reverse();
   const busy = ongoing();
   const skills = Object.entries(a.skills);
@@ -374,8 +315,18 @@ function agentPanel(a) {
     ${skills.map(([skill, instruction]) => `<p><strong>${esc(skill)}</strong><br>${esc(instruction)}</p>`).join("")}
     <small>This agent checks its draft against each skill. It can revise once and flags any remaining concerns for you.</small></details>`
     : "";
-  return `${header(a.stage, a.name, a.task)}${info}
-   ${busy ? `<p class="working" role="status">${icon("clock")} <strong>${esc(agent(busy.target)?.name)}</strong> ${esc(busy.phase || "Working")}…</p>` : `<form class="sheet" data-form="runs">${inputFields(a)}</form>`}
+  let panel;
+  if (busy) {
+    panel = `${setupHeader()}<p class="working" role="status">${icon("clock")} <strong>${esc(agent(busy.target)?.name)}</strong> ${esc(busy.phase || "Working")}…</p>`;
+  } else if (a.id === "evidence") {
+    panel =
+      evidenceIntro() +
+      (state.study?.sources.length ? researchForm(a) : evidenceForm(true));
+  } else {
+    panel = researchForm(a);
+  }
+  return `${panel}
+    ${state.study ? evidenceBrief(state.study) + info : ""}
    ${results.length ? `<h2>Results</h2>${results.map((r, i) => (i === 0 ? runOutput(r) : runRow(r))).join("")}` : ""}`;
 }
 function runRow(r) {
@@ -389,22 +340,27 @@ function runRow(r) {
 }
 function render() {
   navigation();
-  $("page").innerHTML = !state.study
-    ? setup()
-    : state.step === "material"
-      ? material()
-      : agentPanel(agent(state.step));
+  $("page").innerHTML =
+    state.step === "material" ? material() : agentPanel(agent(state.step));
+  restoreForm();
 }
 function framework() {
   const groups = state.workspace.framework
-    .map(
-      (p) =>
-        `<section><h3>${esc(p.title)}</h3><p>${esc(p.purpose)}</p><div class="actions">${p.roles.map((id) => button(agent(id).name, "select", id, "button " + (ongoing()?.active.includes(id) ? "active-box" : ""), `data-id="${id}"`)).join("")}</div></section>`,
-    )
+    .map((p, index) => {
+      const links = p.roles
+        .map((id) =>
+          button(agent(id).name, "select", id, "button", `data-id="${id}"`),
+        )
+        .join("");
+      const controls = p.group
+        ? `<details><summary class="button">${icon(index === 3 ? "curator" : "people")}${esc(p.group)}</summary><div class="actions">${links}</div></details>`
+        : `<div class="actions">${links}</div>`;
+      return `<section><h3>${esc(p.title)}</h3><p>${esc(p.purpose)}</p>${controls}</section>`;
+    })
     .join("");
   dialog(
-    "Multi-Agent Architecture for ContempQual",
-    `<figure><figcaption>Researcher</figcaption><div class="branches">${groups}</div></figure><small>Agent assignments based on the five recommendations in <i>Contemporary Qualitative Consumer Research: A Forward-Looking Agenda</i>.</small>`,
+    "ContempQual: Research Framework",
+    `<figure><figcaption>Researcher</figcaption><div class="branches"><p>Direct the inquiry, contribute insights, and evaluate findings.</p>${groups}</div></figure><small>Based on the five recommendations in <i>Contemporary Qualitative Consumer Research: A Forward-Looking Agenda</i>.</small>`,
   );
 }
 function journal() {
@@ -426,12 +382,19 @@ async function choose(id) {
   displayStudy(await request("/api/studies/" + id));
 }
 function displayStudy(study) {
+  drafts.clear();
   state.study = study;
-  state.step = study.entry_agent || "material";
+  state.step =
+    study.entry_agent === "induction"
+      ? "analysis"
+      : study.entry_agent || "material";
+  rememberStudy(study);
+  render();
+}
+function rememberStudy(study) {
   try {
     sessionStorage.setItem("cq-study-" + sessionId, study.id);
   } catch {}
-  render();
 }
 async function refresh(poll = false) {
   const current = state.study;
@@ -467,6 +430,29 @@ async function clickAction(el) {
   const s = state.study,
     w = state.workspace;
   if (act === "menu") return menuOpener ? closeMenu() : openMenu(el);
+  if (act === "existing" || act === "findings" || act === "previous")
+    return pickMaterial(act);
+  if (act === "pick-session") return pickMaterial(el.dataset.mode, id);
+  if (act === "pick-study")
+    return pickMaterial(el.dataset.mode, el.dataset.session, id);
+  if (act === "import") return applyPicker("findings", null, id, Number(index));
+  if (act === "clear-selection") {
+    if (el.form.selection.suggested) suggestInput(el.form, "");
+    el.form.selection = {};
+    el.form.dispatchEvent(new Event("input", { bubbles: true }));
+    showSelection(el.form);
+    return;
+  }
+  if (act === "explore") {
+    const topic =
+      el.form?.elements.phenomenon?.value || s?.phenomenon || s?.question || "";
+    return form(
+      "Explore potential sources",
+      area("Phenomenon or research interest", "focus", 2000, topic),
+      "Suggest sources",
+      "explore",
+    );
+  }
   if (act === "upload") el.form.querySelector('input[type="file"]').click();
   if (act === "add-evidence") dialog("Add evidence", evidenceForm());
   if (act === "close") return $("modal").close();
@@ -474,12 +460,9 @@ async function clickAction(el) {
     $("modal").close();
     const fromMenu = Boolean(menuOpener);
     closeMenu();
+    rememberForm();
     state.step = id;
-    if (s) render();
-    else {
-      navigation();
-      $("page").querySelector(".intro>div").innerHTML = setupHeader();
-    }
+    render();
     if (fromMenu) $("page").focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
@@ -500,6 +483,7 @@ async function clickAction(el) {
     );
   }
   if (act === "new") {
+    drafts.clear();
     state.study = null;
     if (!w.agents.some((a) => a.id === state.step)) state.step = "evidence";
     $("modal").close();
@@ -549,21 +533,16 @@ async function clickAction(el) {
   }
   if (act === "run")
     dialog("Analysis result", runOutput(s.runs.find((r) => r.id === id)));
-  if (act === "refine") {
+  if (act === "refine" || act === "handoff") {
     const prior = s.runs.find((r) => r.id === id);
     $("modal").close();
-    state.step = prior.target;
+    rememberForm();
+    state.step = act === "handoff" ? "theorist" : prior.target;
+    if (act === "refine") drafts.delete(state.step);
     render();
-    const fields = document.querySelector('form[data-form="runs"]').elements;
-    fields.session.value = id;
-    fields.session.dispatchEvent(new Event("change", { bubbles: true }));
-    if (fields.direction)
-      fields.direction.value = prior.direction || "Divergence";
-    if (fields.lens) fields.lens.value = prior.method?.lens || "";
-    if (fields.interpretation)
-      fields.interpretation.value = prior.review?.interpretation || "";
-    fields.namedItem("focus").focus();
-    fields.namedItem("focus").scrollIntoView({ block: "center" });
+    if (act === "handoff") useFinding(prior, Number(index));
+    else refine(prior);
+    window.scrollTo(0, 0);
   }
   if (act === "download") {
     const response = await apiFetch(apiRoot() + "/" + id);
@@ -600,10 +579,23 @@ document.addEventListener("click", (e) => {
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") closeMenu();
 });
+async function fileText(file) {
+  if (!/\.(docx|txt|md|csv)$/i.test(file.name))
+    throw Error("Choose a DOCX, TXT, MD or CSV file.");
+  if (file.size > 5000000)
+    throw Error("Choose a file up to 5 MB or paste an excerpt.");
+  const text = /\.docx$/i.test(file.name)
+    ? (await request("/api/word-text", file)).text
+    : await file.text();
+  if (!text.trim()) throw Error("This file contains no readable text.");
+  if (text.includes("\u0000") || text.includes("\uFFFD"))
+    throw Error("Save this file as UTF-8 or paste the text instead.");
+  return text;
+}
 async function loadEvidence(input) {
   const form = input.form;
-  const file = input.files[0];
-  if (!file) return;
+  const files = Array.from(input.files);
+  if (!files.length) return;
   input.value = "";
   const field = form.elements.text;
   const error = form.querySelector(".form-error");
@@ -617,23 +609,25 @@ async function loadEvidence(input) {
     return;
   }
   submit.disabled = upload.disabled = field.readOnly = true;
-  status.textContent = "Reading file…";
+  status.textContent = "Reading files…";
   try {
-    if (!/\.(docx|txt|md|csv)$/i.test(file.name))
-      throw Error("Choose a DOCX, TXT, MD or CSV file.");
-    if (file.size > 5000000)
-      throw Error("Choose a file up to 5 MB or paste an excerpt.");
-    const text = /\.docx$/i.test(file.name)
-      ? (await request("/api/word-text", file)).text
-      : await file.text();
-    if (!text.trim()) throw Error("This file contains no readable text.");
-    if (text.includes("\u0000") || text.includes("\uFFFD"))
-      throw Error("Save this file as UTF-8 or paste the text instead.");
-    field.value = text;
+    if (files.length + (state.study?.sources.length || 0) > 24)
+      throw Error("A study supports up to 24 sources.");
+    const texts = [];
+    for (const file of files) texts.push(await fileText(file));
+    field.value = texts[0];
     if (!form.elements.title.value.trim())
-      form.elements.title.value = file.name.slice(0, 140);
-    status.textContent = file.name;
-    if (field.value.length > Number(field.dataset.limit))
+      form.elements.title.value = files[0].name.slice(0, 140);
+    form.querySelector(".more-files").innerHTML = files
+      .slice(1)
+      .map(
+        (file, i) =>
+          `<label class="formfield">${esc(file.name)}<textarea required data-title="${esc(file.name.slice(0, 140))}">${esc(texts[i + 1])}</textarea></label>`,
+      )
+      .join("");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    status.textContent = files[0].name;
+    if (texts.join("").length > Number(field.dataset.limit))
       error.textContent =
         "Shorten the text to " +
         field.dataset.limit +
@@ -647,12 +641,7 @@ async function loadEvidence(input) {
 }
 document.addEventListener("change", (e) => {
   if (e.target.type === "file") return loadEvidence(e.target);
-  if (e.target.name !== "session" || !$("input-summary")) return;
-  const r = state.study.runs.find((x) => x.id === e.target.value);
-  $("input-summary").innerHTML = r
-    ? `${esc(r.question)}<br>${r.source_ids.length} original sources ${button("Inspect result", "run", "link", "plain", `data-id="${r.id}"`)}
-       ${needsReview(r.rounds) ? "<strong>Review the open concerns in this result.</strong>" : ""}`
-    : "";
+  if (e.target.name === "approach") showOtherMethods(e.target);
 });
 async function submit(f) {
   const fields = new FormData(f),
@@ -660,21 +649,42 @@ async function submit(f) {
   const type = f.dataset.form;
   if (f.id === "create-session")
     return openSession((await request("/api/sessions", data)).id);
-  if (type === "runs") {
-    data.target = state.step;
-    data.sections = fields.getAll("sections");
-    data.consent = fields.has("consent");
-    data.search = fields.has("search");
+  if (type === "existing" || type === "previous")
+    return applyPicker(type, fields.getAll("selected"));
+  if (type === "runs") return startResearch(f, data, fields);
+  if (type === "explore") {
+    rememberForm();
+    await startResearch(f, { ...data, explore: true }, fields);
+    $("modal").close();
+    return;
   }
   if (type === "sources" || type === "new") {
     const limit = Number(f.elements.text.dataset.limit);
-    if (data.text.length > limit)
+    const extra = Array.from(f.querySelectorAll(".more-files textarea"));
+    if (
+      data.text.length + extra.reduce((n, field) => n + field.value.length, 0) >
+      limit
+    )
       throw Error(
         "Shorten the text to " + limit + " characters before saving.",
       );
     if (type === "new") data.agent = state.step;
     f.dataset.requestId ??= crypto.randomUUID();
     data.request_id = f.dataset.requestId;
+    if (extra.length) {
+      data.sources = [
+        { ...data },
+        ...extra.map((field, i) => ({
+          title: field.dataset.title,
+          text: field.value,
+          kind: data.kind,
+          provenance: data.provenance,
+          context: data.context,
+          request_id: data.request_id + "-" + i,
+        })),
+      ];
+      delete data.text;
+    }
     f.querySelector(".form-error").textContent = "";
     const path = type === "new" ? "/api/evidence" : apiRoot() + "/sources";
     let saved;
@@ -687,15 +697,22 @@ async function submit(f) {
       saved = await request(path, data);
     }
     if (!f.isConnected || f.dataset.requestId !== data.request_id) return;
+    if (f.classList.contains("entry")) drafts.delete("evidence");
+    else rememberForm();
+    const selection = drafts.get(state.step)?.selection;
     if (type === "new") {
-      sessionId = saved.session_id;
-      history.replaceState(null, "", "#session=" + sessionId);
-      state.workspace.session_name = saved.session_name;
-      displayStudy(saved.study);
-      toast("Evidence saved in " + saved.session_name + ".");
-      window.scrollTo(0, 0);
-      return;
+      setSession(saved.session_id, saved.session_name);
+      state.study = saved.study;
+      rememberStudy(saved.study);
+    } else {
+      state.study = await request(apiRoot());
+      if (selection?.sources)
+        selection.sources.push(...[saved].flat().map((src) => src.id));
     }
+    $("modal").close();
+    render();
+    toast("Evidence saved in " + state.workspace.session_name + ".");
+    return;
   } else {
     await request(apiRoot() + "/" + type, data);
   }

@@ -17,7 +17,7 @@ from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 from wsgiref.simple_server import make_server
 
-from .agents import BY_ID, FRAMEWORK, METHODS, ROLES, SECTIONS, STEPS, TEAM, TOOLS
+from .agents import APPROACHES, BY_ID, FRAMEWORK, METHODS, PROGRESSIONS, ROLES, SECTIONS, STEPS, TEAM, TOOLS
 from .engine import Conflict, Engine, run_by_id
 from .provider import Model, ModelError
 from .store import CORPUS_LIMIT, SOURCE_LIMIT, Sessions, add_source, event, new_study
@@ -105,6 +105,14 @@ def report(s):
             lines += ["", label + r["session"]]
         if r.get("direction"):
             lines.append(r["direction"])
+        if r.get("approach"):
+            lines.append("Analytical approach: " + r["approach"])
+        if r.get("progression"):
+            lines.append("Progression: " + ", ".join(r["progression"]))
+        if r.get("context"):
+            lines.append("Researcher context: " + r["context"])
+        if r.get("explore"):
+            lines.append("Source planning only")
         for cycle in r.get("rounds", []):
             lines += ["", f"### Agent self-check {cycle['number']}"]
             for skill, check in cycle["checks"].items():
@@ -169,15 +177,49 @@ def browser_owner(environ):
     return hashlib.sha256(token.encode()).hexdigest(), new_cookie
 
 
+def save_source(s, data):
+    if not isinstance(data, dict):
+        raise ValueError("Provide valid source material.")
+    title = field(data, "title", 140, False)
+    body = field(data, "text", CORPUS_LIMIT)
+    kind, provenance = source_metadata(data)
+    context = field(data, "context", 600, False)
+    request_id = field(data, "request_id", 64, required=False)
+    if request_id and request_id in s.get("source_requests", {}):
+        saved = s["sources"][s["source_requests"][request_id]]
+        values = (title or saved["title"], body, kind, provenance, context)
+        if values != (saved["title"], saved["text"], saved["kind"], saved["provenance"], saved["context"]):
+            raise Conflict("This submission already saved a different source.")
+        return saved
+    if (
+        sum(len(x["text"]) for x in s["sources"]) + len(body) > CORPUS_LIMIT
+        or len(s["sources"]) >= SOURCE_LIMIT
+    ):
+        raise ValueError(
+            "A study supports up to 24 sources and 18,000 characters of source text."
+        )
+    if request_id:
+        s.setdefault("source_requests", {})[request_id] = len(s["sources"])
+    title = title or f"{kind} {len(s['sources']) + 1}"
+    return add_source(s, title, kind, context, body, provenance)
+
+
+def save_material(study, data):
+    if "sources" not in data:
+        return save_source(study, data)
+    sources = data["sources"]
+    if not isinstance(sources, list) or not 1 <= len(sources) <= SOURCE_LIMIT:
+        raise ValueError("Select between 1 and 24 sources.")
+    return [save_source(study, source) for source in sources]
+
+
 def evidence_study(data, owner, session_id):
     target = field(data, "agent", 24)
-    if target not in {agent.id for agent in STEPS}:
+    if target not in {agent.id for agent in STEPS} and target != "induction":
         raise ValueError("Choose a research agent.")
     request_id = field(data, "request_id", 64)
-    text = field(data, "text", CORPUS_LIMIT)
-    kind, provenance = source_metadata(data)
-    source_title = field(data, "title", 140, False)
-    title = field(data, "study_title", 140, False) or source_title
+    phenomenon = field(data, "phenomenon", 2000, False)
+    title = field(data, "study_title", 140, False) or phenomenon[:140]
     question = field(data, "question", 2000, False)
     role = data.get("researcher_role", ROLES[0])
     if role not in ROLES:
@@ -185,10 +227,19 @@ def evidence_study(data, owner, session_id):
     key = json.dumps([owner, session_id, request_id]).encode()
     study_id = hashlib.sha256(key).hexdigest()[:32]
     doc = new_study(title, question)
+    if phenomenon:
+        doc["phenomenon"] = phenomenon
+    if data.get("planning") is True:
+        if target not in ("designer", "theorist", "evidence") or not (question or phenomenon):
+            raise ValueError("Enter a research question, phenomenon or finding.")
+        title = title or question[:140]
+    else:
+        save_material(doc, data)
+        title = title or field(data, "title", 140, False)
+    doc["title"] = title
     if not title:
         doc["title"] = f"{BY_ID[target].name} ({doc['created'][:16].replace('T', ' ')} UTC)"
     doc.update(id="study-" + study_id, entry_agent=target, researcher_role=role)
-    add_source(doc, source_title or kind + " 1", kind, field(data, "context", 600, False), text, provenance)
     return doc
 
 
@@ -313,7 +364,9 @@ class StudyAPI:
             return response(
                 200,
                 {
-                    "studies": [summary(s) for s in self.store.all()] if self.store else [],
+                    "studies": [
+                        {**summary(s), "question": s["question"]} for s in self.store.all()
+                    ] if self.store else [],
                     "session_name": self.store.name if self.store else None,
                     "agents": [asdict(a) for a in STEPS],
                     "tools": [asdict(BY_ID[key]) for key in TOOLS],
@@ -322,6 +375,8 @@ class StudyAPI:
                         for a in TEAM if a not in STEPS and a.id not in TOOLS
                     ],
                     "framework": FRAMEWORK,
+                    "approaches": list(APPROACHES),
+                    "progressions": PROGRESSIONS,
                     "methods": METHODS,
                     "roles": ROLES,
                     "sections": SECTIONS,
@@ -412,29 +467,14 @@ class StudyAPI:
                 event(study, "Researcher", f"Renamed the study to “{title}”.")
             return
         if operation == ["sources"]:
-            title = field(data, "title", 140, False)
-            body = field(data, "text", CORPUS_LIMIT)
-            kind, provenance = source_metadata(data)
-            context = field(data, "context", 600, False)
-            request_id = field(data, "request_id", 64, required=False)
-            with store.edit(sid) as s:
-                if request_id and request_id in s.get("source_requests", {}):
-                    saved = s["sources"][s["source_requests"][request_id]]
-                    values = (title or saved["title"], body, kind, provenance, context)
-                    if values != (saved["title"], saved["text"], saved["kind"], saved["provenance"], saved["context"]):
-                        raise Conflict("This submission already saved a different source.")
-                    return saved
-                if (
-                    sum(len(x["text"]) for x in s["sources"]) + len(body) > CORPUS_LIMIT
-                    or len(s["sources"]) >= SOURCE_LIMIT
-                ):
-                    raise ValueError(
-                        "A study supports up to 24 sources and 18,000 characters of source text."
-                    )
-                if request_id:
-                    s.setdefault("source_requests", {})[request_id] = len(s["sources"])
-                title = title or f"{kind} {len(s['sources']) + 1}"
-                return add_source(s, title, kind, context, body, provenance)
+            with store.edit(sid) as study:
+                if "phenomenon" in data:
+                    study["phenomenon"] = field(data, "phenomenon", 2000, False)
+                question = field(data, "question", 2000, False)
+                if question and not study["question"]:
+                    study["question"] = question
+                    event(study, "Researcher", f"Set the question to “{question}”.")
+                return save_material(study, data)
         if operation == ["runs"]:
             rid = engine.start(
                 sid,
@@ -448,6 +488,14 @@ class StudyAPI:
                 lens=field(data, "lens", 1000, False) if "lens" in data else None,
                 interpretation=field(data, "interpretation", 3000, False),
                 search=data.get("search"),
+                approach=field(data, "approach", 60, False) or "Exploratory analysis",
+                progression=data.get("progression", []),
+                previous_studies=data.get("previous_studies", []),
+                source_ids=data.get("source_ids"),
+                finding=data.get("finding"),
+                explore=data.get("explore") is True,
+                context=field(data, "context", 3000, False),
+                request_id=field(data, "request_id", 64, False),
             )
             return {"id": rid}
         if len(operation) == 3 and operation[0] == "runs":

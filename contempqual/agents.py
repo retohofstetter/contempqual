@@ -6,6 +6,24 @@ METHODS = ("Phenomenon-centered abduction", "Theory-centered abduction")
 ROLES = ("Lead researcher", "Field researcher", "Analyst", "Reviewer")
 SECTIONS = ("Summary", "Method", "Findings", "Discussion", "Limitations")
 DEFAULT_METHOD = {"name": METHODS[0], "lens": ""}
+APPROACHES = {
+    "Exploratory analysis": "Explore patterns, processes and relationships without predetermined categories.",
+    "Coding and categorization": "Provide passage-level action codes, categories and inclusion boundaries.",
+    "Comparative analysis": "Compare like dimensions across cases or contexts. Identify exceptions and gaps.",
+    "Computational text analysis": "Interpret the supplied token counts in context. Check exact passages. "
+    "Do not infer importance from frequency.",
+    "GGT": "Use Generative Grounded Theory. Trace codes through comparisons, abstraction and conceptual "
+    "clusters to tentative mechanisms. Discuss negative cases and limits on saturation.",
+    "Conversational analysis": "Examine sequential turns, repair and responses. Quote adjacent turns. "
+    "If speakers or sequence are unclear, explain which transcript details are missing.",
+    "Researcher-defined approach": "Apply the analytical procedure described in researcher_focus.",
+}
+PROGRESSIONS = (
+    "Phenomenon progression",
+    "Vantage-point progression",
+    "Methodological progression",
+    "Explore suitable forms of progression",
+)
 
 
 @dataclass(frozen=True)
@@ -32,7 +50,7 @@ TEAM = [
         "observations",
         "Establish what the material actually documents. State one precise puzzle as a question. "
         "Explain the empirical basis and why the puzzle matters to consumers. Keep theory for later.",
-        stage="Establish the phenomenon",
+        stage="Discover and establish the phenomenon",
         skills={
             "Source comparison": "Contrast accounts with actions or events across sources and time. "
             "Cite both sides. Link records only when supported. With one source, identify a missing comparison.",
@@ -96,6 +114,25 @@ TEAM = [
         ("coder", "comparator"),
     ),
     Agent(
+        "analysis",
+        "Analysis Agent",
+        "What patterns, processes, concepts, and relationships emerge from the evidence?",
+        "Analytical findings",
+        "finding",
+        "analysis",
+        "Analyze the selected material using the requested approach. Return one to four individually "
+        "selectable findings with a short descriptive heading. Explain each finding using concrete "
+        "source passages and describe its limits. A single case or a gap can be a finding.",
+        ("evidence", "induction"),
+        "Analyze evidence and develop insights",
+        {
+            "Analytical approach": "Follow the selected method and researcher's question. Distinguish "
+            "observations, concepts and tentative explanations. Do not force theory development.",
+            "Source comparison": "Trace each finding to verbatim excerpts. Check contrary cases, "
+            "variation and missing comparisons before asserting recurrence.",
+        },
+    ),
+    Agent(
         "induction",
         "Induction Agent",
         "Which tentative theories can you build from the observations?",
@@ -127,7 +164,7 @@ TEAM = [
     Agent(
         "theorist",
         "Abduction Agent",
-        "What else could explain the same evidence, and how could you tell?",
+        "What might explain the observed patterns, and what evidence would help assess these explanations?",
         "Abductive explanations",
         "explanation",
         "mechanism",
@@ -136,8 +173,8 @@ TEAM = [
         "separately. For theory-centered abduction apply method.lens and show where the evidence resists it. "
         "Otherwise let the phenomenon guide theory choice. For Divergence reverse a premise and generate "
         "distinct rivals. For Convergence combine mechanisms while retaining contradictions.",
-        ("evidence", "induction", "contrast", "lens"),
-        "Compare explanations",
+        ("evidence", "analysis", "induction", "contrast", "lens"),
+        "Develop and examine explanations",
         {
             "Revisiting": "Reread for anomalies, negative cases and failed predictions. Distinguish absent "
             "evidence from documented contradictions.",
@@ -172,18 +209,21 @@ TEAM = [
     Agent(
         "designer",
         "Study Design Agent",
-        "Which unanswered question is worth a follow-up study?",
-        "Follow-up designs",
+        "What research question should be investigated, and what methods and evidence would help address it?",
+        "Study designs",
         "question",
         "design",
-        "Propose one feasible follow-up grounded in the researcher's interpretation and material. "
-        "Keep that interpretation distinct from the observations. Specify an open research question.",
-        ("evidence", "induction", "theorist", "critic", "lens", "contrast"),
-        "Plan the next study",
+        "Design one feasible initial study or a subsequent study if previous findings are given. "
+        "Address the researcher's objective, method preferences, access, time and resources. "
+        "Include a research question, sampling, data collection, analysis plan and expected contribution. "
+        "Treat previous study titles and questions only as context. Use imported findings when provided.",
+        ("evidence", "analysis", "induction", "theorist", "critic", "lens", "contrast"),
+        "Design initial and subsequent studies",
         {
             "Research gap": "State what was learned, what remains unresolved and why new evidence could "
             "change the interpretation.",
-            "Study progression": "Justify a change in the facet of the phenomenon, actor perspective or "
+            "Study progression": "For an initial study justify the starting point. For follow-ups address "
+            "all selected forms of progression or propose suitable changes of facet, perspective or "
             "method. Specify whom to sample, what evidence to collect and how outcomes would distinguish "
             "explanations. Consider experimental or quantitative methods when appropriate.",
         },
@@ -200,34 +240,36 @@ TEAM = [
     ),
 ]
 BY_ID = {agent.id: agent for agent in TEAM}
-STEPS = [agent for agent in TEAM if agent.skills]
+STEPS = [BY_ID[key] for key in ("evidence", "analysis", "theorist", "designer")]
 TOOLS = ("curator", "twin", "writer")
 
 FRAMEWORK = [
     {
         "title": "Pursue phenomenon-centered discovery",
-        "roles": ["evidence", "theorist"],
-        "purpose": "Begin with a consequential puzzle and move between observations and possible explanations.",
+        "roles": ["evidence", "analysis", "theorist"],
+        "purpose": "Discover and establish consequential phenomena, identify questions, and develop possible explanations.",
     },
     {
         "title": "Capitalize on the richness of unstructured, multisource data",
-        "roles": ["evidence"],
-        "purpose": "Compare interviews, observations and traces of the same events across contexts and time.",
+        "roles": ["evidence", "analysis"],
+        "purpose": "Identify, connect, and analyze diverse evidence across consumers, contexts, and time.",
     },
     {
         "title": "Build understanding progressively across studies",
         "roles": ["designer"],
-        "purpose": "Study another facet of the phenomenon, another actor’s perspective or a different method.",
+        "purpose": "Build on earlier findings through phenomenon, vantage-point, and methodological progression.",
     },
     {
         "title": "Integrate AI into qualitative inquiry",
-        "roles": ["induction"],
-        "purpose": "Trace codes, categories and tentative theories back to the original passages.",
+        "roles": [a.id for a in STEPS],
+        "group": "All four agents",
+        "purpose": "Coordinate AI-assisted evidence collection, analysis, theory development, and study design.",
     },
     {
         "title": "Embrace a flexible, open, and rigorous approach to inquiry",
-        "roles": ["theorist", "designer"],
-        "purpose": "Seek negative cases, compare rival predictions and record your judgment before planning a study.",
+        "roles": [a.id for a in STEPS],
+        "group": "Researcher + all four agents",
+        "purpose": "Adapt questions, theories, and methods; evaluate findings; and document research decisions.",
     },
 ]
 
@@ -271,8 +313,10 @@ def validate_review(agent, checks):
 
 def contract(agent, sections=(), *, source_count=0):
     citations = {"type": "array", "items": CITATION}
-    if source_count or agent.id != "curator":
+    if source_count:
         citations["minItems"] = 2 if agent.id == "evidence" and source_count > 1 else 1
+    else:
+        citations["maxItems"] = 0
     if agent.id == "induction":
         theory = obj(
             {
@@ -326,4 +370,4 @@ def validate(agent, result, sources):
     for item in result["items"]:
         if not all(isinstance(item.get(k), str) and item[k].strip() for k in (agent.heading, agent.body)):
             raise ValueError("The specialist omitted a required field.")
-        check_evidence(item.get("evidence"), sources, required=bool(sources) or agent.id != "curator")
+        check_evidence(item.get("evidence"), sources, required=bool(sources))

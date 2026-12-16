@@ -212,9 +212,36 @@ class HostedWorkspaceTests(unittest.TestCase):
     def test_workspace_exposes_four_independent_steps(self):
         _, workspace = self.request("/api/workspace")
         steps = workspace["agents"]
-        self.assertEqual([a["id"] for a in steps], ["evidence", "induction", "theorist", "designer"])
+        self.assertEqual([a["id"] for a in steps], ["evidence", "analysis", "theorist", "designer"])
+        self.assertEqual(steps[1]["name"], "Analysis Agent")
+        self.assertEqual(len(workspace["approaches"]), 7)
+        self.assertEqual(len(workspace["progressions"]), 4)
+        self.assertIn("induction", [a["id"] for a in workspace["historical_agents"]])
         self.assertTrue(all(a["skills"] for a in steps))
         self.assertIn("coder", [a["id"] for a in workspace["historical_agents"]])
+
+    def test_batch_upload_is_atomic_and_repeatable(self):
+        source = {"kind": "Interview", "provenance": "Fictional example", "text": "One"}
+        payload = {"agent": "analysis", "request_id": "first", "phenomenon": "Shopping",
+                   "sources": [source, {**source, "text": "Two"}]}
+        status, result = self.request("/api/evidence", payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(self.request("/api/evidence", payload), (200, result))
+        study = result["study"]
+        self.assertEqual(study["title"], "Shopping")
+        self.assertEqual([s["text"] for s in study["sources"]], ["One", "Two"])
+        path = "/api/studies/" + study["id"]
+        session = result["session_id"]
+        bad = {"sources": [source, {**source, "text": ""}]}
+        self.assertEqual(self.request(path + "/sources", bad, session)[0], 400)
+        self.assertEqual(len(self.request(path, session=session)[1]["sources"]), 2)
+
+    def test_question_only_entry_does_not_fabricate_material(self):
+        payload = {"agent": "designer", "request_id": "first", "planning": True, "question": "Why?"}
+        status, result = self.request("/api/evidence", payload)
+        self.assertEqual(status, 200)
+        self.assertEqual(result["study"]["sources"], [])
+        self.assertEqual(result["study"]["runs"], [])
 
     def test_create_with_interview_stores_material_and_role_only(self):
         session = self.session()

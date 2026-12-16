@@ -47,14 +47,14 @@ The interactive figure maps the five recommendations in *Contemporary Qualitativ
 
 ## Working on a study
 
-Paste text or choose **Upload file** to preview a DOCX, TXT, MD or CSV file up to 5 MB. Text files use UTF-8. Word files are sent to the application server for text extraction. Check the text before saving. **Add evidence** creates a private session automatically or uses the selected session. Add further sources from any agent. A title, question and source details are optional. Use **Sources** to edit the title and question later.
+Paste text or choose **Upload files** to preview one or more DOCX, TXT, MD or CSV files up to 5 MB each. Text files use UTF-8. Word files are sent to the application server for text extraction. Check the text before saving. **Add evidence** creates a private session automatically or uses the selected session. A title, question and source details are optional. Use **Sources** to edit the title and question later.
 
 Each study supports up to 24 text sources and 18,000 source characters. Start any agent from the current sources or select an earlier result to use its original question, sources and findings.
 
-1. **Evidence Agent** compares sources, questions assumptions and identifies an empirical puzzle.
-2. **Induction Agent** uses coding, comparison and abstraction from Generative Grounded Theory to build alternative explanations close to the data.
+1. **Evidence Agent** compares sources, questions assumptions and identifies an empirical puzzle. **Explore potential sources** proposes a sampling plan.
+2. **Analysis Agent** supports exploration, coding and categorization, comparison, computational text analysis, Generative Grounded Theory (GGT), conversational analysis and researcher-defined approaches. Computational analysis shows the 20 most frequent case-folded words in the selected sources. **Use in Abduction** transfers one finding and its cited sources. Earlier induction results remain available in the journal.
 3. **Abduction Agent** revisits anomalies, defamiliarizes familiar practices and tries alternative casings. Choose divergence to explore rivals or convergence to combine mechanisms. Supply a theory to use it as an enabling lens.
-4. **Study Design Agent** uses your reading of the evidence to propose a follow-up focused on another facet of the phenomenon, perspective or method. Open the proposal to start a linked study.
+4. **Study Design Agent** can start from a question alone. For a follow-up, select previous studies in the session for context, import a finding and choose changes to the phenomenon, perspective or method. Open the proposal to start a linked study.
 
 Each agent drafts a result, checks it against its own skills and, if needed, revises it once and checks again. A run normally uses two or four model calls. A validation error allows one retry of that call. Select a quotation to verify its context. **Review needed** flags unresolved concerns. **Refine with feedback** starts a new round when you submit your instructions. The previous result stays in **Journal**, along with study history, reports and a JSON audit of prompts, responses and checks.
 

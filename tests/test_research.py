@@ -111,6 +111,50 @@ class ResearchTests(unittest.TestCase):
                 for skill in a.skills:
                     self.assertIn(skill, run["attempts"][0]["messages"][0]["content"])
 
+    def test_analysis_specific_finding_and_source_selection(self):
+        with self.store.edit(self.sid) as study:
+            add_source(study, "Second", "Diary", "", "Cup cup CUP.", "Fictional example")
+        run = self.engine.start(self.sid, "analysis", source_ids=["S02"],
+                                approach="Computational text analysis", request_id="count")
+        self.assertEqual(self.model.calls[0][1]["word_counts"], [["cup", 3]])
+        self.assertEqual(self.engine.start(self.sid, "analysis", request_id="count"), run)
+        self.assertEqual(len(self.model.calls), 2)
+        self.engine.start(self.sid, "theorist", session=run, finding=0, context="A gift")
+        payload = self.model.calls[-1][1]
+        self.assertEqual(payload["context"], "A gift")
+        self.assertEqual([s["id"] for s in payload["sources"]], ["S02"])
+        self.assertEqual(len(payload["handoffs"]["analysis"]["items"]), 1)
+        with self.assertRaises(ValueError):
+            self.engine.start(self.sid, "theorist", session=run, finding=0, source_ids=["S01"])
+        with self.assertRaises(ValueError):
+            self.engine.start(self.sid, "analysis", source_ids=["S99"])
+        with self.assertRaises(ValueError):
+            self.engine.start(self.sid, "analysis", approach="Researcher-defined approach")
+
+    def test_planning_and_abduction_without_sources(self):
+        study = new_study("Gifts", "How do people choose?")
+        self.store.create(study)
+        for target, fields in [
+            ("evidence", {"explore": True}),
+            ("designer", {"interpretation": "How do people choose?"}),
+            ("theorist", {"focus": "A puzzling case"}),
+        ]:
+            self.engine.start(study["id"], target, **fields)
+            run = self.store.get(study["id"])["runs"][-1]
+            self.assertEqual(run["status"], "complete")
+            self.assertEqual(run["outputs"][target]["result"]["items"][0]["evidence"], [])
+            self.assertEqual(len(run["rounds"]), 1)
+        self.engine.start(study["id"], "designer", interpretation="Why?", previous_studies=[self.sid],
+                          progression=["Phenomenon progression", "Methodological progression"])
+        data = self.model.calls[-1][1]
+        self.assertEqual(len(data["progression"]), 2)
+        self.assertEqual(data["previous_studies"][0]["id"], self.sid)
+        other = Sessions(self.db).create(owner="other")
+        private = new_study("Other study", "What?")
+        other.create(private)
+        with self.assertRaises(KeyError):
+            self.engine.start(self.sid, "designer", interpretation="Why?", previous_studies=[private["id"]])
+
     def test_revision_loop_is_bounded_and_researcher_can_continue(self):
         self.model.decision = "revise"
         rid = self.engine.start(self.sid, "induction", "Compare cases")

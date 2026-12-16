@@ -205,9 +205,9 @@ main {
   margin-left: var(--rail);
 }
 #topbar {
-  min-height: 66px;
+  min-height: 56px;
   border-bottom: 1px solid var(--line);
-  padding: 0 4.5%;
+  padding: 0 2.6%;
   gap: 5px;
 }
 #topbar .session,
@@ -240,7 +240,7 @@ main {
   border-radius: 6px;
 }
 .plain {
-  color: #454545;
+  color: #222;
 }
 .study {
   font-weight: bold;
@@ -282,8 +282,17 @@ p {
   align-items: center;
   gap: 25px;
 }
+.intro h1 {
+  font-size: clamp(30px, 3.2vw, 41px);
+  line-height: 1.02;
+}
+.intro .lede {
+  font-size: 19px;
+  color: #292929;
+}
 .intro img {
-  width: 29%;
+  width: 30%;
+  flex: none;
   filter: grayscale(1);
   border-radius: 8px;
 }
@@ -294,15 +303,223 @@ p {
   display: grid;
   gap: 18px;
 }
-.source-options {
+.source-options,
+.more-files {
   display: grid;
   gap: 14px;
 }
+.more-files:empty {
+  display: none;
+}
 .file-picker {
+  display: grid;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.entry {
+  margin-top: 20px;
+  padding-top: 17px;
+  gap: 14px;
+}
+.entry input[name="phenomenon"] {
+  padding: 5px 12px;
+}
+.entry .file-picker {
+  margin-top: 7px;
+}
+.entry .file-picker button {
+  font-size: 15px;
+  min-height: 40px;
+}
+.entry textarea[name="text"] {
+  min-height: 99px;
+}
+.page:has(> .intro) {
+  padding-top: 44px;
+}
+.entry .formfield {
+  gap: 5px;
+}
+.entry .primary {
+  width: 166px;
+  font-size: 15px;
+  height: 43px;
+}
+.entry .end {
+  margin-top: 0;
+}
+.research-actions {
   display: flex;
-  align-items: center;
   flex-wrap: wrap;
   gap: 10px;
+}
+.entry .research-actions {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+.intro:has(+ .entry) img {
+  aspect-ratio: 1.56;
+  object-fit: cover;
+}
+.research-card {
+  display: grid;
+  gap: 18px;
+  padding: 16px;
+  border: 1px solid #e5e5e5;
+  border-radius: 16px;
+  color: #111;
+  max-width: 772px;
+  margin: 0 auto 22px;
+}
+.page:has(> .research-card) {
+  padding-top: 32px;
+}
+.research-card > * {
+  min-width: 0;
+}
+.research-card .eyebrow {
+  color: #555;
+  font-weight: 500;
+  letter-spacing: 0;
+  font-size: 14px;
+}
+.research-card h1 {
+  font-size: 23px;
+  line-height: 1.22;
+  letter-spacing: -0.35px;
+  margin: 0;
+}
+.research-card .lede {
+  max-width: none;
+  color: #111;
+  font-size: 16px;
+  font-weight: bold;
+  line-height: 1.38;
+  border-bottom: 1px solid #e0e0e0;
+  padding-bottom: 21px;
+  margin: 0;
+}
+.research-card .formfield,
+.research-card legend,
+.research-card summary {
+  font-size: 14px;
+  color: #595959;
+}
+.research-card textarea,
+.research-card select,
+.research-card input,
+.progression {
+  border: 1px solid #e4e4e4;
+  border-radius: 9px;
+  color: #151515;
+  line-height: 1.45;
+  padding: 11px 14px;
+}
+.research-card textarea {
+  min-height: 78px;
+  font-size: 16px;
+}
+.theorist textarea {
+  min-height: 66px;
+  padding-block: 9px;
+}
+.research-card .formfield,
+.research-card fieldset {
+  gap: 11px;
+}
+.research-card select {
+  min-height: 52px;
+  font-size: 16px;
+}
+.research-card textarea::placeholder {
+  color: #888;
+}
+.research-card select {
+  appearance: none;
+  padding-right: 40px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m3 6 5 5 5-5' fill='none' stroke='%23555'/%3E%3C/svg%3E")
+    no-repeat right 14px center / 16px;
+}
+.method-options {
+  font-size: 14.5px;
+  line-height: 1.4;
+  margin-top: 12px;
+  letter-spacing: 0.1px;
+}
+.research-card .button {
+  min-height: 44px;
+  border-color: #e4e4e4;
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.2px;
+}
+.research-card.theorist .research-actions {
+  gap: 7px;
+}
+.theorist .research-actions .button {
+  padding-inline: 13px;
+}
+.theorist .research-actions .button:last-child {
+  font-weight: normal;
+}
+.research-card .end {
+  justify-content: flex-end;
+  margin-top: -6px;
+}
+.research-card .primary {
+  border-color: #1e1e1e;
+  min-height: 51px;
+}
+.analysis .research-actions .button:last-child {
+  font-weight: normal;
+}
+.research-card.designer {
+  max-width: 660px;
+  padding: 14px;
+  gap: 16px;
+}
+.designer .formfield,
+.designer legend {
+  font-size: 13px;
+}
+.designer .lede {
+  font-size: 14px;
+  padding-bottom: 17px;
+}
+.designer h1 {
+  font-size: 21px;
+}
+.designer textarea {
+  font-size: 14px;
+  min-height: 62px;
+}
+.designer .button {
+  font-size: 15px;
+  min-height: 40px;
+}
+.designer .primary {
+  min-height: 46px;
+}
+.progression {
+  display: grid;
+  gap: 9px;
+  padding: 13px;
+}
+.progression .choice {
+  padding: 0;
+  align-items: center;
+}
+.progression input[type="checkbox"] {
+  width: 13px;
+  height: 13px;
+  padding: 0;
+  margin-top: 4px;
+}
+#input-summary .brief {
+  flex-wrap: wrap;
   overflow-wrap: anywhere;
 }
 .pair {
@@ -497,6 +714,71 @@ dialog {
 dialog::backdrop {
   background: rgba(0, 0, 0, 0.34);
 }
+dialog.framework {
+  width: min(568px, 96vw);
+  max-height: 96dvh;
+  padding: 20px;
+}
+.framework h2 {
+  font-size: 21px;
+}
+.framework .iconbtn {
+  padding: 0;
+}
+.framework .dialog-head {
+  margin-bottom: 14px;
+}
+.framework figcaption {
+  font-size: 14px;
+  font-weight: bold;
+}
+.framework .branches {
+  margin-left: 14px;
+  padding: 0 0 1px 23px;
+}
+.framework .branches h3 {
+  font-size: 16.5px;
+  line-height: 1.25;
+  letter-spacing: -0.35px;
+  margin: 20px 0 7px;
+}
+.framework .branches h3::before {
+  top: 9px;
+  left: -23px;
+  width: 17px;
+}
+.framework .branches p,
+.framework small {
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: #555;
+  margin: 0 0 11px;
+}
+.framework .branches > p {
+  margin: 3px 0 0 -13px;
+}
+.framework .actions {
+  margin: 0;
+}
+.framework .button {
+  min-height: 34px;
+  padding: 6px 11px;
+  gap: 6px;
+  font-size: 13px;
+}
+.framework .icon {
+  width: 16px;
+  height: 16px;
+}
+.framework summary {
+  display: inline-flex;
+}
+.framework summary::-webkit-details-marker {
+  display: none;
+}
+.framework details[open] .actions {
+  margin-top: 8px;
+}
 .dialog-head {
   margin-bottom: 18px;
 }
@@ -573,6 +855,13 @@ figcaption {
   .intro img {
     width: 24%;
   }
+  .entry .research-actions {
+    gap: 7px;
+  }
+  .entry .file-picker button {
+    font-size: 14px;
+    padding: 8px;
+  }
 }
 @media (max-width: 810px) {
   #sidebar {
@@ -599,6 +888,27 @@ figcaption {
   }
   .pair {
     grid-template-columns: 1fr;
+  }
+  .entry .research-actions {
+    grid-template-columns: 1fr;
+  }
+  .research-actions button {
+    width: 100%;
+  }
+  .research-card,
+  .research-card.designer {
+    padding: 18px 14px;
+  }
+  .research-card .formfield,
+  .research-card legend {
+    font-size: 14px;
+  }
+  .research-card textarea,
+  .research-card select {
+    font-size: 16px;
+  }
+  .research-card textarea {
+    min-height: 116px;
   }
   .intro img,
   .separator,
