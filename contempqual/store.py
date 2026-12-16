@@ -9,6 +9,11 @@ from .agents import DEFAULT_METHOD, ROLES
 
 CORPUS_LIMIT = 18000
 SOURCE_LIMIT = 24
+SYNTHETIC = "Synthetic material"
+
+
+def source_provenance(value):
+    return SYNTHETIC if value in ("Fictional example", "Fictional material") else value
 
 
 def now():
@@ -48,7 +53,7 @@ def add_source(s, title, kind, origin, body, provenance, *, url=None):
         "kind": kind,
         "context": origin,
         "text": body,
-        "provenance": provenance,
+        "provenance": source_provenance(provenance),
         "added": now(),
     }
     if url:
@@ -84,12 +89,14 @@ class Sessions:
             interrupted = conn.execute("""
                 SELECT id, doc FROM studies WHERE json_extract(doc, '$.chat_busy') OR EXISTS (
                     SELECT 1 FROM json_each(doc, '$.runs') WHERE json_extract(value, '$.status')='running'
+                    OR json_extract(value, '$.guidance_pending')
                 )
             """)
             for sid, raw in interrupted.fetchall():
                 study = json.loads(raw)
                 study["chat_busy"] = False
                 for run in study["runs"]:
+                    run.pop("guidance_pending", None)
                     if run["status"] == "running":
                         run.update(status="failed", error="Server restarted during the analysis.", active=[])
                 event(study, "System", "The interrupted operation was closed. Completed outputs are preserved.")
@@ -201,6 +208,11 @@ class Store:
         if not row:
             raise KeyError("Study not found.")
         study = json.loads(row[0])
+        # Normalize source labels on read, preserving the original model-call audit.
+        for record in [study, *study["runs"]]:
+            for source in record.get("sources", []):
+                if "provenance" in source:
+                    source["provenance"] = source_provenance(source["provenance"])
         study.setdefault("method", dict(DEFAULT_METHOD))
         study.setdefault("researcher_role", ROLES[0])
         return study

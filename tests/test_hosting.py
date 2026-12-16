@@ -78,6 +78,20 @@ class HostedWorkspaceTests(unittest.TestCase):
         _, saved = self.request("/api/studies/" + new["id"], session=session)
         self.assertEqual(saved["question"], "What changed?")
 
+    def test_evidence_requires_phenomenon_and_keeps_the_question_optional(self):
+        data = {"agent": "evidence", "kind": "Document", "text": "An article about AI companions.",
+                "provenance": "Synthetic material", "request_id": "first"}
+        self.assertEqual(self.request("/api/evidence", {**data, "question": "Why love AI?"})[0], 400)
+        self.assertEqual(self.request("/api/sessions")[1], [])
+        data["phenomenon"] = "Falling in love with AI companions"
+        status, saved = self.request("/api/evidence", data)
+        self.assertEqual(status, 200)
+        self.assertEqual(saved["study"]["phenomenon"], data["phenomenon"])
+        self.assertEqual(saved["study"]["question"], "")
+        self.assertEqual(saved["study"]["sources"][0]["provenance"], "Synthetic material")
+        self.assertEqual(self.request("/api/workspace")[1]["provenance"],
+                         ["Empirical material", "Researcher memo", "Synthetic material"])
+
     def test_start_from_evidence_retries_and_reopens_at_selected_agent(self):
         data = {
             "agent": "induction", "text": "I kept the ticket.", "kind": "Interview",
@@ -93,6 +107,7 @@ class HostedWorkspaceTests(unittest.TestCase):
         self.assertEqual(study["question"], "")
         self.assertEqual(study["runs"], [])
         self.assertEqual(study["sources"][0]["text"], data["text"])
+        self.assertEqual(study["sources"][0]["provenance"], "Synthetic material")
         self.app = create_app(str(self.db))
         self.assertEqual(self.request("/api/evidence", data), (200, result))
         self.assertEqual(len(self.request("/api/sessions")[1]), 1)

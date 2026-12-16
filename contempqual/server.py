@@ -20,7 +20,7 @@ from wsgiref.simple_server import make_server
 from .agents import APPROACHES, BY_ID, FRAMEWORK, METHODS, PROGRESSIONS, ROLES, SECTIONS, STEPS, TEAM, TOOLS
 from .engine import Conflict, Engine, run_by_id
 from .provider import Model, ModelError
-from .store import CORPUS_LIMIT, SOURCE_LIMIT, Sessions, add_source, event, new_study
+from .store import CORPUS_LIMIT, SOURCE_LIMIT, SYNTHETIC, Sessions, add_source, event, new_study, source_provenance
 
 STATIC = Path(__file__).parent / "static"
 KINDS = [
@@ -35,7 +35,7 @@ KINDS = [
     "Document",
     "Other",
 ]
-PROVENANCE = ["Empirical material", "Researcher memo", "Fictional example"]
+PROVENANCE = ["Empirical material", "Researcher memo", SYNTHETIC]
 
 
 def field(data, key, limit, required=True):
@@ -47,7 +47,7 @@ def field(data, key, limit, required=True):
 
 def source_metadata(data):
     kind = field(data, "kind", 60)
-    provenance = field(data, "provenance", 60)
+    provenance = source_provenance(field(data, "provenance", 60))
     if kind not in KINDS or provenance not in PROVENANCE:
         raise ValueError("Select a source type and provenance.")
     if kind == "Memo" and provenance == "Empirical material":
@@ -63,6 +63,7 @@ def public_study(s):
     s.pop("source_requests", None)
     for r in s["runs"]:
         r.pop("handoffs", None)
+        r.pop("guidance_pending", None)
         r["attempt_count"] = len(r.pop("attempts"))
         r["source_ids"] = [src["id"] for src in r.pop("sources")]
     s.pop("messages", None)
@@ -72,10 +73,12 @@ def public_study(s):
 
 def report(s):
     lines = ["# " + s["title"], "", s["question"], ""]
+    if s.get("phenomenon"):
+        lines += ["Phenomenon: " + s["phenomenon"], ""]
     if s.get("method"):
         lines += [s["method"]["name"], s["method"]["lens"], s["researcher_role"], ""]
     if s["demo"]:
-        lines += ["Demonstration study using fictional material.", ""]
+        lines += ["Demonstration study using synthetic material.", ""]
     if s["parent"]:
         lines += [
             "Earlier study: " + s["parent"]["title"],
@@ -125,8 +128,18 @@ def report(s):
                 continue
             lines += ["", "### " + role.artifact, "", f"Agent: {role.name} ({out['model']})"]
             for item in out["result"]["items"]:
-                lines += ["", "**" + item[role.heading] + "**", "", item[role.body], ""]
+                lines += ["", "**" + item[role.heading] + "**", ""]
+                if item.get("perspective"):
+                    lines.append("Suggested theoretical perspective: " + item["perspective"])
+                lines += [item[role.body], ""]
+                if item.get("open_question"):
+                    lines.append("Open question: " + item["open_question"])
                 lines += [f"> {c['quote']} [{c['source_id']}]" for c in item["evidence"]]
+        if r.get("guidance"):
+            lines += ["", "### What should I do next?", ""]
+            for key, value in r["guidance"].items():
+                if key != "destination":
+                    lines.append(f"- {key.replace('_', ' ').capitalize()}: {value}")
         if r["review"]:
             lines += ["", "### Researcher interpretation", "", r["review"]["interpretation"]]
     return "\n".join(lines) + "\n"
@@ -136,8 +149,8 @@ def manuscript(study, run):
     if run["status"] != "complete" or "writer" not in run["outputs"]:
         raise KeyError("Draft not available.")
     lines = ["# " + study["title"] + " [^1]", "", run["question"]]
-    if study["demo"] or any(src["provenance"] == "Fictional example" for src in run["sources"]):
-        lines += ["", "This draft draws on fictional material."]
+    if study["demo"] or any(source_provenance(src["provenance"]) == SYNTHETIC for src in run["sources"]):
+        lines += ["", "This draft draws on synthetic material."]
     for item in run["outputs"]["writer"]["result"]["items"]:
         lines += ["", "## " + item["section"], "", item["draft"], ""]
         lines += [f"> {c['quote']} [{c['source_id']}]" for c in item["evidence"]]
@@ -218,7 +231,7 @@ def evidence_study(data, owner, session_id):
     if target not in {agent.id for agent in STEPS} and target != "induction":
         raise ValueError("Choose a research agent.")
     request_id = field(data, "request_id", 64)
-    phenomenon = field(data, "phenomenon", 2000, False)
+    phenomenon = field(data, "phenomenon", 2000, required=target == "evidence")
     title = field(data, "study_title", 140, False) or phenomenon[:140]
     question = field(data, "question", 2000, False)
     role = data.get("researcher_role", ROLES[0])
@@ -469,7 +482,7 @@ class StudyAPI:
         if operation == ["sources"]:
             with store.edit(sid) as study:
                 if "phenomenon" in data:
-                    study["phenomenon"] = field(data, "phenomenon", 2000, False)
+                    study["phenomenon"] = field(data, "phenomenon", 2000)
                 question = field(data, "question", 2000, False)
                 if question and not study["question"]:
                     study["question"] = question
@@ -486,6 +499,9 @@ class StudyAPI:
                 consent=data.get("consent"),
                 direction=field(data, "direction", 20, False),
                 lens=field(data, "lens", 1000, False) if "lens" in data else None,
+                theory_mode=field(data, "theory_mode", 20, False),
+                phenomenon=field(data, "phenomenon", 2000, False),
+                question=field(data, "question", 2000, False),
                 interpretation=field(data, "interpretation", 3000, False),
                 search=data.get("search"),
                 approach=field(data, "approach", 60, False) or "Exploratory analysis",
@@ -500,6 +516,8 @@ class StudyAPI:
             return {"id": rid}
         if len(operation) == 3 and operation[0] == "runs":
             rid, verb = operation[1:]
+            if verb == "guidance":
+                return engine.guidance(sid, rid)
             if verb == "retry":
                 return engine.retry(sid, rid)
             if verb == "follow-up":

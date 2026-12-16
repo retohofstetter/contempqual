@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from contempqual.agents import BY_ID, FRAMEWORK, OPERATIONS, STEPS, check_evidence, contract
 from contempqual.engine import Conflict, Engine
+from contempqual.provider import ModelError
 from contempqual.server import StudyAPI, public_study, report
 from contempqual.store import Sessions, add_source, new_study
 
@@ -25,6 +26,10 @@ class RecordedModel:
         self.calls.append((name, data))
         meta = {"model": self.name}
         a = BY_ID[name]
+        if "destination" in schema["properties"]:
+            assessment = {key: "Compare the accounts." for key in schema["properties"]}
+            assessment.update(decision="Compare", destination="analysis", unresolved="Who chose the gift?")
+            return assessment, meta
         if "draft" in data:
             return {
                 skill: {"decision": self.decision, "reason": "Check the contrast between accounts."}
@@ -34,7 +39,14 @@ class RecordedModel:
         for src in data["sources"]:
             quote = "a fabricated quote" if name == self.invalid_role else src["text"][:24]
             evidence.append({"source_id": src["id"], "quote": quote})
-        if name in ("writer", "theorist"):
+        if name == "theorist":
+            perspective = {"perspective": "Signaling theory"} if data.get("theory_mode") == "suggest" else {}
+            return {
+                section: {**perspective, "mechanism": "Interpretation", "evidence": evidence,
+                          "open_question": "What would happen for a different occasion?"}
+                for section in schema["properties"]
+            }, meta
+        if name == "writer":
             return {
                 section: {a.body: "Interpretation", "evidence": evidence} for section in schema["properties"]
             }, meta
@@ -67,6 +79,7 @@ class ResearchTests(unittest.TestCase):
         self.db = os.path.join(folder.name, "research.sqlite")
         self.store = Sessions(self.db).create(owner="researcher")
         study = new_study("Household purchases", "How do shoppers choose a gift?")
+        study["phenomenon"] = "Gift selection"
         add_source(
             study,
             "Gift selection",
@@ -111,6 +124,70 @@ class ResearchTests(unittest.TestCase):
                 for skill in a.skills:
                     self.assertIn(skill, run["attempts"][0]["messages"][0]["content"])
 
+    def test_guidance_is_requested_once_per_result_and_keeps_the_original_material(self):
+        api = StudyAPI(self.store, self.model)
+        for agent in STEPS:
+            with self.subTest(agent=agent.id):
+                rid = self.engine.start(self.sid, agent.id, interpretation="How do shoppers choose a gift?")
+                path = ["api", "studies", self.sid, "runs", rid, "guidance"]
+                original = self.store.get(self.sid)["runs"]
+                calls = len(self.model.calls)
+                advice = api.action(path, {})
+                self.assertEqual(api.action(path, {}), advice)
+                self.assertEqual(len(self.model.calls), calls + 1)
+                name, data = self.model.calls[-1]
+                self.assertEqual(name, agent.id)
+                self.assertEqual(data["sources"], original[-1]["sources"])
+                self.assertEqual(data["result"][name], original[-1]["outputs"][name]["result"])
+                self.assertEqual(data["last_check"], original[-1]["rounds"][-1])
+                study = self.store.get(self.sid)
+                self.assertEqual(len(study["runs"]), len(original))
+                self.assertIn(advice["action"], report(study))
+                self.assertEqual(public_study(study)["runs"][-1]["guidance"], advice)
+
+    def test_guidance_failure_and_duplicate_request_leave_result_available(self):
+        rid = self.engine.start(self.sid, "evidence", explore=True)
+        original = self.store.get(self.sid)["runs"][0]
+
+        def fail_during_request(*args):
+            with self.assertRaises(Conflict):
+                self.engine.guidance(self.sid, rid)
+            raise ModelError("Temporary failure")
+
+        with patch.object(self.model, "call", side_effect=fail_during_request):
+            with self.assertRaises(ModelError):
+                self.engine.guidance(self.sid, rid)
+        self.assertEqual(self.store.get(self.sid)["runs"][0], original)
+        self.engine.guidance(self.sid, rid)
+        self.assertEqual(self.model.calls[-1][1]["sources"], [])
+        self.assertTrue(self.model.calls[-1][1]["explore"])
+
+    def test_guidance_requires_a_completed_result_in_the_same_session(self):
+        self.model.invalid_role = "evidence"
+        rid = self.engine.start(self.sid, "evidence")
+        with self.assertRaises(Conflict):
+            self.engine.guidance(self.sid, rid)
+        other = Sessions(self.db).create(owner="other")
+        with self.assertRaises(KeyError):
+            Engine(other, self.model).guidance(self.sid, rid)
+
+    def test_alternative_casing_keeps_open_issues_and_quoted_sources_in_design(self):
+        evidence = self.engine.start(self.sid, "evidence")
+        self.model.decision = "revise"
+        rid = self.engine.start(self.sid, "theorist", session=evidence, finding=0)
+        advice = self.engine.guidance(self.sid, rid)
+        study = self.store.get(self.sid)
+        items = study["runs"][-1]["outputs"]["theorist"]["result"]["items"]
+        index = OPERATIONS.index("Alternative casing")
+        self.engine.start(self.sid, "designer", session=rid, finding=index, interpretation=study["question"])
+        data = self.model.calls[-1][1]
+        self.assertEqual(data["question"], study["question"])
+        self.assertEqual(data["handoffs"]["theorist"]["items"], [items[index]])
+        self.assertEqual(data["sources"], study["sources"])
+        self.assertTrue(items[index]["open_question"])
+        self.assertIn(advice["unresolved"], data["unresolved_input_concerns"].values())
+        self.assertIn("Check the contrast between accounts.", data["unresolved_input_concerns"].values())
+
     def test_analysis_specific_finding_and_source_selection(self):
         with self.store.edit(self.sid) as study:
             add_source(study, "Second", "Diary", "", "Cup cup CUP.", "Fictional example")
@@ -133,6 +210,7 @@ class ResearchTests(unittest.TestCase):
 
     def test_planning_and_abduction_without_sources(self):
         study = new_study("Gifts", "How do people choose?")
+        study["phenomenon"] = "Gift selection"
         self.store.create(study)
         for target, fields in [
             ("evidence", {"explore": True}),
@@ -154,6 +232,37 @@ class ResearchTests(unittest.TestCase):
         other.create(private)
         with self.assertRaises(KeyError):
             self.engine.start(self.sid, "designer", interpretation="Why?", previous_studies=[private["id"]])
+
+    def test_theory_choices_affect_draft_review_and_result_without_an_extra_call(self):
+        for mode in ("open", "suggest", "specified"):
+            with self.subTest(mode=mode):
+                self.model.calls.clear()
+                lens = "Signaling theory and gift exchange"
+                self.engine.start(self.sid, "theorist", theory_mode=mode, lens=lens)
+                run = self.store.get(self.sid)["runs"][-1]
+                self.assertEqual(run["status"], "complete")
+                self.assertEqual(len(self.model.calls), 2)
+                for _, data in self.model.calls:
+                    self.assertEqual(data["theory_mode"], mode)
+                    self.assertEqual(data["method"]["lens"], lens if mode == "specified" else "")
+                schema = run["attempts"][0]["schema"]["properties"]["Alternative casing"]
+                self.assertEqual("perspective" in schema["required"], mode == "suggest")
+                for item in run["outputs"]["theorist"]["result"]["items"]:
+                    self.assertEqual("perspective" in item, mode == "suggest")
+        for mode in ("specified", "unknown"):
+            with self.assertRaises(ValueError):
+                self.engine.start(self.sid, "theorist", theory_mode=mode, lens="  ")
+
+    def test_existing_study_can_add_a_phenomenon_when_running_evidence(self):
+        study = new_study("Gifts", "")
+        self.store.create(study)
+        with self.assertRaisesRegex(ValueError, "phenomenon"):
+            self.engine.start(study["id"], "evidence", question="Why?", explore=True)
+        self.engine.start(study["id"], "evidence", phenomenon="Gift giving", explore=True)
+        data = self.model.calls[0][1]
+        self.assertEqual(data["phenomenon"], "Gift giving")
+        self.assertEqual(data["question"], "")
+        self.assertEqual(data["sources"], [])
 
     def test_revision_loop_is_bounded_and_researcher_can_continue(self):
         self.model.decision = "revise"

@@ -90,6 +90,7 @@ function dialog(title, html) {
   $("dialog-body").innerHTML =
     `<div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2>${button("", "close", "close", "iconbtn", 'aria-label="Close dialog"')}</div>${html}`;
   if (!$("modal").open) $("modal").showModal();
+  $("modal").scrollTop = 0;
 }
 function form(title, fields, submit, id, attrs = "") {
   dialog(
@@ -139,21 +140,25 @@ function closeMenu() {
 window.matchMedia("(max-width: 810px)").addEventListener("change", closeMenu);
 function navigation() {
   const { workspace: w, study: s } = state;
-  let html = "<h3>Research steps</h3>";
-  for (const [index, a] of w.agents.entries()) {
+  let html =
+    button("Guided example", "guide", "journal", "nav-item guide-link") +
+    "<h3>Research agents</h3><p class='nav-note'>Start anywhere. Return to any agent.</p>";
+  for (const a of w.agents) {
     const active = ongoing()?.active.includes(a.id);
-    const done = s?.runs.some((r) => r.outputs[a.id]);
-    html += `<button type="button" class="nav-item step ${active ? "active-box" : ""}" data-act="select" data-id="${a.id}" ${state.step === a.id ? 'aria-current="step"' : ""}>
-      <span class="number">${index + 1}</span><span><strong>${esc(a.name)}</strong><small>${esc(a.stage)}</small></span>
-      ${active ? icon("clock") : done ? icon("check") : ""}</button>`;
+    const latest = s?.runs.findLast((r) => belongsToAgent(r, a.id));
+    const review = latest?.status === "complete" && needsReview(latest.rounds);
+    html += `<button type="button" class="nav-item step ${active ? "active-box" : ""}" data-act="select" data-id="${a.id}" ${state.step === a.id ? 'aria-current="true"' : ""}>
+      ${icon(a.id)}<span><strong>${esc(a.name)}</strong><small>${esc(a.stage)}</small>
+      ${review ? '<span class="review-label">Review needed</span>' : ""}</span>
+      ${active ? icon("clock") : ""}</button>`;
   }
   $("sidebar").innerHTML =
-    `<div class="brandrow"><a href="/" class="brand">ContempQual</a>${button("", "menu", "close", "iconbtn mobile", 'aria-label="Close menu"')}</div><nav aria-label="Research steps">${html}</nav>`;
+    `<div class="brandrow"><a href="/" class="brand">ContempQual</a>${button("", "menu", "close", "iconbtn mobile", 'aria-label="Close menu"')}</div><nav aria-label="Research agents">${html}</nav>`;
   if (menuOpener) $("sidebar").querySelector("[data-act=menu]").focus();
   $("topbar").innerHTML =
-    `${button("", "menu", "menu", "iconbtn mobile", 'aria-label="Research steps"')}${button(w.session_name && w.session_name !== s?.title ? w.session_name : "Sessions", "session", "folder", "plain session")}
+    `${button("", "menu", "menu", "iconbtn mobile", 'aria-label="Research agents"')}${button(w.session_name && w.session_name !== s?.title ? w.session_name : "Sessions", "session", "folder", "plain session")}
      ${sessionId ? `<span class="separator">/</span>${button(s?.title || "Studies", "studies", "chev", "plain study")}` : ""}
-     <div class="spacer"></div>${button("Framework", "framework", "framework", "plain")}${s ? button("Journal", "journal", "journal", "plain") : ""}`;
+     <div class="spacer"></div>${!sessionId ? button("Guided example", "guide", "", "plain mobile") : ""}${button("Framework", "framework", "framework", "plain")}${s ? button("Journal", "journal", "journal", "plain") : ""}`;
 }
 function header(stage, title, description) {
   const label = stage ? `<div class="eyebrow">${esc(stage)}</div>` : "";
@@ -166,20 +171,34 @@ function setupHeader() {
 function evidenceIntro() {
   return `<div class="intro"><div>${setupHeader()}</div><img src="/fieldwork.webp" alt=""></div>`;
 }
+function phenomenonFields(phenomenon = "", question = "") {
+  const study = state.study;
+  const topic = study?.phenomenon
+    ? `<div><strong>Phenomenon</strong><br>${esc(study.phenomenon)}</div>`
+    : `<label class="formfield">Phenomenon<input name="phenomenon" required maxlength="2000" pattern=".*\\S.*" value="${esc(phenomenon)}" placeholder="Describe the phenomenon you would like to investigate"></label>`;
+  const interest = study?.question
+    ? `<div><strong>Research interest or question</strong><br>${esc(study.question)}</div>`
+    : researchArea(
+        "Research interest or question (optional)",
+        "question",
+        "Specify any particular aspects, questions, or issues you would like to explore.",
+        question,
+      );
+  return `<div class="phenomenon-fields">${topic}${interest}</div>`;
+}
+
 function evidenceForm(entry = false) {
   const { workspace: w, study: s } = state;
   const limit =
     18000 - (s?.sources || []).reduce((n, x) => n + x.text.length, 0);
   const settings = s
-    ? entry && !s.question
-      ? area("Research question", "question", 2000, "", false)
-      : ""
+    ? ""
     : `
     <label class="formfield">Study title<input name="study_title" maxlength="140"></label>
-    ${area("Research question", "question", 2000, "", false)}
+    ${entry ? "" : area("Research question", "question", 2000, "", false)}
     ${fieldSelect("Researcher role", "researcher_role", w.roles)}`;
   return `<form class="sheet ${entry ? "entry" : ""}" data-form="${s ? "sources" : "new"}">
-    ${entry ? `<label class="formfield">Phenomenon or research interest (optional)<input name="phenomenon" maxlength="2000" value="${esc(s?.phenomenon)}" placeholder="Describe the phenomenon you would like to explore"></label>` : ""}
+    ${entry ? phenomenonFields() : ""}
     <div class="file-picker">
       <div class="research-actions">
         ${button("Upload files", "upload", "upload")}
@@ -190,7 +209,7 @@ function evidenceForm(entry = false) {
     </div>
     <label class="formfield">Evidence<textarea name="text" required data-limit="${limit}" placeholder="Paste interviews, observations, reviews, or other empirical material"></textarea></label>
     <div class="more-files"></div>
-    <details><summary>${settings ? "Source details and research question" : "Source details"} (optional)</summary>
+    <details><summary>${settings && !entry ? "Source details and research question" : "Source details"} (optional)</summary>
       <div class="source-options">
         <div class="pair">${fieldSelect("Source type", "kind", w.kinds, "Document")}${fieldSelect("Provenance", "provenance", w.provenance)}</div>
         <label class="formfield">Source title<input name="title" maxlength="140"></label>
@@ -228,10 +247,14 @@ function runLabel(r) {
     .join(", ");
 }
 function evidenceBrief(s) {
-  const question = s.question
-    ? esc(s.question)
-    : button("Add question", "question", "journal", "plain");
-  return `<div class="brief evidence-brief"><span>${question}</span>
+  const hasFields =
+    state.step === "evidence" && (!s.sources.length || !s.phenomenon);
+  const details = hasFields
+    ? []
+    : [s.phenomenon, s.question].filter(Boolean).map(esc);
+  if (!s.question && !hasFields)
+    details.push(button("Add question", "question", "journal", "plain"));
+  return `<div class="brief evidence-brief"><span>${details.join("<br>")}</span>
     ${button("Sources (" + s.sources.length + ")", "select", "sources", "plain", 'data-id="material"')}
     ${button("Add evidence", "add-evidence", "plus", "plain")}</div>`;
 }
@@ -247,7 +270,9 @@ function runStatus(r) {
 }
 function selfChecks(rounds) {
   if (!rounds?.length) return "";
-  const summary = needsReview(rounds) ? "Review needed" : "Agent self-check";
+  const summary = needsReview(rounds)
+    ? "Review open concerns"
+    : "Agent self-check";
   const checks = rounds
     .map(
       (round) => `<h4>Round ${round.number}</h4>
@@ -262,6 +287,44 @@ function selfChecks(rounds) {
   return `<details class="checks">
     <summary>${summary} (${rounds.length === 1 ? "1 round" : "2 rounds"})</summary>${checks}</details>`;
 }
+function findingActions(r, id, index) {
+  const data = `data-id="${r.id}" data-index="${index}"`;
+  if (id === "designer")
+    return button("Open follow-up study", "follow", "plus", "button", data);
+  if (ongoing() || r.explore || r.target !== id) return "";
+  const links = [];
+  if (id === "evidence")
+    links.push(
+      button(
+        "Use in Analysis",
+        "handoff",
+        "analysis",
+        "button",
+        data + ' data-target="analysis"',
+      ),
+    );
+  if (["evidence", "analysis", "induction"].includes(id))
+    links.push(
+      button(
+        "Use in Abduction",
+        "handoff",
+        "theorist",
+        "button",
+        data + ' data-target="theorist"',
+      ),
+    );
+  if (id === "theorist")
+    links.push(
+      button(
+        "Use in Study Design",
+        "handoff",
+        "designer",
+        "button",
+        data + ' data-target="designer"',
+      ),
+    );
+  return links.length ? `<div class="actions">${links.join("")}</div>` : "";
+}
 function runOutput(r) {
   const outputs = Object.entries(r.outputs)
     .map(([id, out]) => {
@@ -270,13 +333,12 @@ function runOutput(r) {
         `<h3>${r.explore ? "Potential sources" : esc(a.artifact)}</h3>` +
         out.result.items
           .map(
-            (
-              item,
-              index,
-            ) => `<article><h4>${esc(item[a.heading])}</h4><p class="preserve">${esc(item[a.body])}</p>
+            (item, index) => `<article><h4>${esc(item[a.heading])}</h4>
+    ${item.perspective ? `<p><strong>Suggested theoretical perspective</strong><br>${esc(item.perspective)}</p>` : ""}
+    <p class="preserve">${esc(item[a.body])}</p>
     ${item.evidence.map((c) => `<button type="button" class="citation" data-act="source" data-id="${esc(c.source_id)}" data-quote="${esc(c.quote)}">“${esc(c.quote)}” <strong>${esc(c.source_id)}</strong></button>`).join("")}
-    ${!ongoing() && !r.explore && ["analysis", "induction", "evidence"].includes(id) && r.target === id ? button("Use in Abduction", "handoff", "theorist", "button", `data-id="${r.id}" data-index="${index}"`) : ""}
-    ${id === "designer" ? button("Open follow-up study", "follow", "plus", "button", `data-id="${r.id}" data-index="${index}"`) : ""}</article>`,
+    ${item.open_question ? `<p><strong>Open question</strong><br>${esc(item.open_question)}</p>` : ""}
+    ${findingActions(r, id, index)}</article>`,
           )
           .join("")
       );
@@ -295,18 +357,23 @@ function runOutput(r) {
     ${r.error ? `<p role="alert">${esc(r.error)}</p>${r.manual && !ongoing() ? button("Retry this agent", "retry", "arrow", "button", `data-id="${r.id}"`) : ""}` : ""}
     ${selfChecks(r.rounds)}
     ${outputs}
+    <div class="actions">
+    ${r.status === "complete" && outputs ? button("What should I do next?", "guidance", "bubble", "button primary", `data-id="${r.id}"`) : ""}
     ${r.status === "complete" && !r.explore && state.workspace.agents.some((a) => a.id === r.target) && !ongoing() ? button("Refine with feedback", "refine", "journal", "button", `data-id="${r.id}"`) : ""}
     ${r.outputs.writer ? button("Download draft", "download", "down", "button", `data-id="runs/${r.id}/draft"`) : ""}
+    </div>
   </div>`;
+}
+function belongsToAgent(r, id) {
+  return (
+    r.target === id ||
+    r.outputs[id] ||
+    (id === "analysis" && r.target === "induction")
+  );
 }
 function agentPanel(a) {
   const results = (state.study?.runs || [])
-    .filter(
-      (r) =>
-        r.target === a.id ||
-        r.outputs[a.id] ||
-        (a.id === "analysis" && r.target === "induction"),
-    )
+    .filter((r) => belongsToAgent(r, a.id))
     .reverse();
   const busy = ongoing();
   const skills = Object.entries(a.skills);
@@ -339,6 +406,11 @@ function runRow(r) {
   );
 }
 function render() {
+  if (state.study && state.step !== "material") {
+    try {
+      sessionStorage.setItem("cq-agent-" + state.study.id, state.step);
+    } catch {}
+  }
   navigation();
   $("page").innerHTML =
     state.step === "material" ? material() : agentPanel(agent(state.step));
@@ -388,6 +460,10 @@ function displayStudy(study) {
     study.entry_agent === "induction"
       ? "analysis"
       : study.entry_agent || "material";
+  try {
+    const last = sessionStorage.getItem("cq-agent-" + study.id);
+    if (state.workspace.agents.some((a) => a.id === last)) state.step = last;
+  } catch {}
   rememberStudy(study);
   render();
 }
@@ -430,6 +506,11 @@ async function clickAction(el) {
   const s = state.study,
     w = state.workspace;
   if (act === "menu") return menuOpener ? closeMenu() : openMenu(el);
+  if (act === "guide") {
+    closeMenu();
+    return guidedExample();
+  }
+  if (act === "guidance") return showGuidance(s.runs.find((r) => r.id === id));
   if (act === "existing" || act === "findings" || act === "previous")
     return pickMaterial(act);
   if (act === "pick-session") return pickMaterial(el.dataset.mode, id);
@@ -437,18 +518,19 @@ async function clickAction(el) {
     return pickMaterial(el.dataset.mode, el.dataset.session, id);
   if (act === "import") return applyPicker("findings", null, id, Number(index));
   if (act === "clear-selection") {
-    if (el.form.selection.suggested) suggestInput(el.form, "");
+    if (el.form.selection.suggested)
+      suggestInput(el.form, state.step === "designer" ? s.question : "");
     el.form.selection = {};
     el.form.dispatchEvent(new Event("input", { bubbles: true }));
     showSelection(el.form);
     return;
   }
   if (act === "explore") {
-    const topic =
-      el.form?.elements.phenomenon?.value || s?.phenomenon || s?.question || "";
+    const fields = el.form.elements;
     return form(
       "Explore potential sources",
-      area("Phenomenon or research interest", "focus", 2000, topic),
+      phenomenonFields(fields.phenomenon?.value, fields.question?.value) +
+        area("Source preferences (optional)", "focus", 2000, "", false),
       "Suggest sources",
       "explore",
     );
@@ -463,6 +545,14 @@ async function clickAction(el) {
     rememberForm();
     state.step = id;
     render();
+    if (el.dataset.guidance) {
+      const form = document.querySelector("#page form[data-form=runs]");
+      if (form) {
+        form.selection.advice = el.dataset.guidance;
+        form.dataset.edited = "true";
+        showSelection(form);
+      }
+    }
     if (fromMenu) $("page").focus({ preventScroll: true });
     window.scrollTo(0, 0);
   }
@@ -537,7 +627,7 @@ async function clickAction(el) {
     const prior = s.runs.find((r) => r.id === id);
     $("modal").close();
     rememberForm();
-    state.step = act === "handoff" ? "theorist" : prior.target;
+    state.step = act === "handoff" ? el.dataset.target : prior.target;
     if (act === "refine") drafts.delete(state.step);
     render();
     if (act === "handoff") useFinding(prior, Number(index));
@@ -642,17 +732,26 @@ async function loadEvidence(input) {
 document.addEventListener("change", (e) => {
   if (e.target.type === "file") return loadEvidence(e.target);
   if (e.target.name === "approach") showOtherMethods(e.target);
+  if (e.target.name === "theory_mode") showTheoryInput(e.target.form);
 });
 async function submit(f) {
   const fields = new FormData(f),
     data = Object.fromEntries(fields);
   const type = f.dataset.form;
+  if (type === "guide") return revealInterview(f);
   if (f.id === "create-session")
     return openSession((await request("/api/sessions", data)).id);
   if (type === "existing" || type === "previous")
     return applyPicker(type, fields.getAll("selected"));
   if (type === "runs") return startResearch(f, data, fields);
   if (type === "explore") {
+    const entry = document.querySelector("#page form.entry");
+    if (entry) {
+      for (const name of ["phenomenon", "question"]) {
+        if (entry.elements[name] && name in data)
+          entry.elements[name].value = data[name];
+      }
+    }
     rememberForm();
     await startResearch(f, { ...data, explore: true }, fields);
     $("modal").close();
