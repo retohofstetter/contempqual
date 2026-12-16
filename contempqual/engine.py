@@ -8,11 +8,14 @@ from dataclasses import replace
 from .agents import (
     BY_ID,
     APPROACHES,
+    GUIDANCE,
+    GUIDANCE_TASK,
     PROGRESSIONS,
     METHODS,
     OPERATIONS,
     COMMON,
     SECTIONS,
+    THEORY_MODES,
     contract,
     review_contract,
     validate,
@@ -59,6 +62,7 @@ def commission(s, target, focus):
         "focus": focus,
         "status": "running",
         "question": s["question"],
+        "phenomenon": s.get("phenomenon", ""),
         "sources": list(s["sources"]),
         "parent": s["parent"],
         "outputs": {},
@@ -109,6 +113,8 @@ def attach_analysis(study, run, session, finding=None):
         }
         if concerns:
             run["input_concerns"] = concerns
+    if run["target"] == "designer" and analysis.get("guidance"):
+        run.setdefault("input_concerns", {})["Previous assessment"] = analysis["guidance"]["unresolved"]
     return analysis
 
 
@@ -134,7 +140,7 @@ def configure_pilot(study, run, source_id, consent):
     run.update(sources=[profile], parent=None, us_simulation_consent=True)
 
 
-def configure_step(study, run, session, direction, lens, interpretation, finding):
+def configure_step(study, run, session, direction, lens, interpretation, finding, theory_mode):
     agent = BY_ID[run["target"]]
     if finding is not None and not session:
         raise ValueError("Select the result containing this finding.")
@@ -157,6 +163,15 @@ def configure_step(study, run, session, direction, lens, interpretation, finding
             direction = direction or "Divergence"
             if lens is None:
                 lens = study["method"]["lens"]
+            # Lens-only requests from earlier clients still select the specified theory.
+            theory_mode = theory_mode or ("specified" if lens else "open")
+            if theory_mode not in THEORY_MODES:
+                raise ValueError("Choose how to use theory.")
+            if theory_mode == "specified" and not lens.strip():
+                raise ValueError("Enter at least one enabling theory.")
+            if theory_mode != "specified":
+                lens = ""
+            run["theory_mode"] = theory_mode
             run["method"] = {"name": METHODS[1] if lens else METHODS[0], "lens": lens}
         if direction not in ("Divergence", "Convergence"):
             raise ValueError("Choose Divergence or Convergence.")
@@ -186,8 +201,8 @@ def configure_material(study, run, source_ids, approach, progression, explore):
                     raise ValueError("Include the sources cited by the imported result.")
         run["sources"] = selected
     if explore:
-        if target != "evidence" or not (run["focus"] or run["question"]):
-            raise ValueError("Describe a phenomenon or research interest first.")
+        if target != "evidence" or not run["phenomenon"]:
+            raise ValueError("Describe the phenomenon first.")
         run.update(explore=True, sources=[], handoffs={})
     elif not run["sources"] and target != "designer":
         if target != "theorist" or not (run["focus"] or run["handoffs"]):
@@ -231,6 +246,9 @@ class Engine:
         consent=False,
         direction="",
         lens=None,
+        theory_mode="",
+        phenomenon="",
+        question="",
         interpretation="",
         search=False,
         approach="Exploratory analysis",
@@ -252,6 +270,13 @@ class Engine:
                         return previous["id"]
             if any(r["status"] == "running" for r in study["runs"]):
                 raise Conflict("An agent is already running.")
+            if target == "evidence":
+                if not study.get("phenomenon"):
+                    if not phenomenon.strip():
+                        raise ValueError("Describe the phenomenon first.")
+                    study["phenomenon"] = phenomenon.strip()
+                if question and not study["question"]:
+                    study["question"] = question
             run = commission(study, target, focus)
             if request_id:
                 run["request_id"] = request_id
@@ -262,7 +287,7 @@ class Engine:
             elif target == "curator":
                 run["needs_web_sources"] = search is True
             else:
-                configure_step(study, run, session, direction, lens, interpretation, finding)
+                configure_step(study, run, session, direction, lens, interpretation, finding, theory_mode)
                 configure_material(study, run, source_ids, approach, progression, explore)
                 if target == "theorist" and context:
                     run["context"] = context
@@ -283,6 +308,49 @@ class Engine:
             event(study, "Researcher", "Selected " + BY_ID[target].name + (f" ({detail})" if detail else "") + ".")
         background(self.work, sid, run["id"])
         return run["id"]
+
+    def guidance(self, sid, rid):
+        """Assess a frozen result on request, once, without starting a research run."""
+        with self.store.edit(sid) as study:
+            run = run_by_id(study, rid)
+            if run["status"] != "complete" or not run["outputs"]:
+                raise Conflict("Choose a completed result for guidance.")
+            if run.get("guidance"):
+                return run["guidance"]
+            if run.get("guidance_pending"):
+                raise Conflict("This result is being assessed. Reopen it in a moment.")
+            self.require_model()
+            run["guidance_pending"] = True
+
+        try:
+            data = {key: run[key] for key in (
+                "target", "question", "focus", "sources", "approach", "method", "direction", "review",
+                "context", "progression", "previous_studies", "input_concerns", "explore", "word_counts",
+                "handoffs", "researcher_role", "previous_focus", "phenomenon", "theory_mode",
+            ) if key in run}
+            data["result"] = notes(run)
+            data["last_check"] = (run.get("rounds") or [None])[-1]
+            messages = inputs(GUIDANCE_TASK, data)
+            target = run["target"]
+            result, meta = self.model.call(target, messages, GUIDANCE)
+            for key, spec in GUIDANCE["properties"].items():
+                value = result.get(key)
+                if not isinstance(value, str) or not value.strip() or (
+                    "enum" in spec and value not in spec["enum"]
+                ):
+                    raise ModelError("The assessment was incomplete. Please try again.")
+            with self.store.edit(sid) as study:
+                current = run_by_id(study, rid)
+                current["guidance"] = result
+                current["attempts"].append({
+                    "at": now(), "agent": target, "phase": "guidance", "messages": messages,
+                    "schema": GUIDANCE, "response": result, **meta,
+                })
+                event(study, "Researcher", f"Requested guidance on {rid}. Suggested action: {result['action']}")
+            return result
+        finally:
+            with self.store.edit(sid) as study:
+                run_by_id(study, rid).pop("guidance_pending", None)
 
     def retry(self, sid, rid):
         self.require_model()
@@ -375,8 +443,9 @@ class Engine:
         for key in ("approach", "progression", "context", "previous_studies", "word_counts"):
             if key in r:
                 data[key] = r[key]
-        if study.get("phenomenon"):
-            data["research_interest"] = study["phenomenon"]
+        phenomenon = r.get("phenomenon", study.get("phenomenon"))
+        if phenomenon:
+            data["phenomenon"] = phenomenon
         if r.get("explore"):
             agent = replace(
                 agent,
@@ -389,6 +458,10 @@ class Engine:
                 },
             )
         assignment = COMMON + "\nYour assignment as " + agent.name + ": " + agent.instructions
+        if agent.id == "theorist":
+            mode = r.get("theory_mode", "specified" if r["method"]["lens"] else "open")
+            data["theory_mode"] = mode
+            assignment += "\n" + THEORY_MODES[mode]
         if "approach" in r:
             assignment += "\n" + APPROACHES[r["approach"]]
         if not r["sources"]:
@@ -433,8 +506,8 @@ class Engine:
     def infer(self, r, agent, messages, sid, *, review=False):
         rid = r["id"]
         sections = r.get("sections", [])
-        schema = (
-            review_contract(agent) if review else contract(agent, sections, source_count=len(r["sources"]))
+        schema = review_contract(agent) if review else contract(
+            agent, sections, source_count=len(r["sources"]), theory_mode=r.get("theory_mode", "open")
         )
         for attempt in range(2):
             log = {
@@ -496,6 +569,11 @@ def checked_output(agent, result, run):
         if set(result) != set(names):
             raise ValueError("Return exactly the requested sections.")
         result = {"items": [{**result[name], agent.heading: name} for name in names]}
+        if agent.id == "theorist" and any(not item["open_question"].strip() for item in result["items"]):
+            raise ValueError("Identify an open question for each explanation.")
+        if agent.id == "theorist" and run.get("theory_mode") == "suggest":
+            if any(not item.get("perspective", "").strip() for item in result["items"]):
+                raise ValueError("Suggest a relevant theoretical perspective for each explanation.")
     validate(agent, result, run["sources"])
     if agent.id == "contrast" and run["direction"] == "Divergence":
         readings = {item["alternative"].strip().casefold() for item in result["items"]}

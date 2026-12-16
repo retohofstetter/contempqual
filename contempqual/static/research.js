@@ -36,13 +36,28 @@ function abductionFields() {
     "",
     3000,
   )}
-  <details><summary>Abductive approach (optional)</summary>
-    <div class="pair">${fieldSelect("Direction", "direction", [
+  <section class="theory-options">
+    <h3>Abductive approach (optional)</h3>
+    <fieldset>
+      <legend>Use of theory</legend>
+      <label class="choice"><input type="radio" name="theory_mode" value="open" checked>Keep theoretical perspectives open (default)</label>
+      <label class="choice"><input type="radio" name="theory_mode" value="suggest">Suggest relevant theoretical perspectives</label>
+      <label class="choice"><input type="radio" name="theory_mode" value="specified">Use researcher-specified enabling theory or theories</label>
+    </fieldset>
+    <label class="formfield lens-field">Enabling theory or theories<input name="lens" maxlength="1000" placeholder="Enter one or more theories" value="${esc(state.study?.method.lens)}"></label>
+    <details><summary>Direction of inquiry</summary>
+    ${fieldSelect("Direction", "direction", [
       ["Divergence", "Divergence (seek rivals)"],
       ["Convergence", "Convergence (combine accounts)"],
     ])}
-    <label class="formfield">Enabling theory (optional)<input name="lens" maxlength="1000" placeholder="Phenomenon-centered by default" value="${esc(state.study?.method.lens)}"></label></div>
-  </details>`;
+    </details>
+  </section>`;
+}
+
+function showTheoryInput(form) {
+  const specified = form.elements.theory_mode.value === "specified";
+  form.querySelector(".lens-field").hidden = !specified;
+  form.elements.lens.required = specified;
 }
 
 function designFields() {
@@ -89,7 +104,8 @@ function researchForm(a) {
   };
   const evidence = a.id === "evidence";
   const content = evidence
-    ? `<div class="research-actions">
+    ? `${state.study.phenomenon ? "" : phenomenonFields()}
+       <div class="research-actions">
          ${button("Upload files", "add-evidence", "upload")}
          ${button("Select existing evidence", "existing", "curator")}
          ${button("Explore potential sources", "explore", "analysis")}
@@ -131,6 +147,12 @@ function restoreForm() {
   const draft = drafts.get(state.step);
   if (entry && draft?.entry) {
     const saved = draft.entry;
+    // Exploring potential sources can create the study while an upload is still a draft.
+    if (saved.dataset.form !== entry.dataset.form) {
+      saved
+        .querySelector(".phenomenon-fields")
+        .replaceWith(entry.querySelector(".phenomenon-fields"));
+    }
     saved.dataset.form = entry.dataset.form;
     entry.replaceWith(saved);
     return;
@@ -140,7 +162,7 @@ function restoreForm() {
   if (draft?.values) {
     for (const field of f.elements) {
       if (!field.name) continue;
-      if (field.type === "checkbox")
+      if (field.type === "checkbox" || field.type === "radio")
         field.checked = draft.values.getAll(field.name).includes(field.value);
       else if (draft.values.has(field.name))
         field.value = draft.values.get(field.name);
@@ -152,6 +174,7 @@ function restoreForm() {
   f.selection = draft?.selection || {
     suggested: f.elements.interpretation?.value,
   };
+  if (f.elements.theory_mode) showTheoryInput(f);
   showSelection(f);
 }
 
@@ -164,9 +187,14 @@ function showOtherMethods(select) {
 }
 
 function showSelection(f) {
-  const { sources, session, finding, previous } = f.selection;
+  const { sources, session, finding, previous, advice } = f.selection;
   const study = state.study;
   const summary = [];
+  const recommendation = study?.runs.find((run) => run.id === advice)?.guidance;
+  if (recommendation) {
+    summary.push(`<strong>Suggested action</strong> ${esc(recommendation.action)}
+      ${button("Review advice", "guidance", "bubble", "plain", `data-id="${advice}"`)}`);
+  }
   if (sources) {
     const names = study.sources
       .filter((s) => sources.includes(s.id))
@@ -178,13 +206,29 @@ function showSelection(f) {
     const item = run.outputs[run.target].result.items[finding];
     const title = item ? item[agent(run.target).heading] : runLabel(run);
     summary.push(button(title, "run", "link", "plain", `data-id="${session}"`));
-    if (needsReview(run.rounds))
+    if (state.step === "designer" && item) {
+      if (item.perspective) summary.push(esc(item.perspective));
+      summary.push(esc(item[agent(run.target).body]));
+      const concerns = Object.values(run.rounds?.at(-1)?.checks || {})
+        .filter((check) => check.decision === "revise")
+        .map((check) => check.reason);
+      const issues = [
+        item.open_question,
+        run.guidance?.unresolved,
+        ...concerns,
+      ].filter(Boolean);
+      if (issues.length)
+        summary.push(
+          `<strong>Open issues</strong><ul>${[...new Set(issues)].map((issue) => `<li>${esc(issue)}</li>`).join("")}</ul>`,
+        );
+    } else if (needsReview(run.rounds)) {
       summary.push("Review the open concerns in this result.");
+    }
   }
   if (previous?.length)
     summary.push(esc(previous.map((st) => st.title).join(", ")));
   $("input-summary").innerHTML = summary.length
-    ? `<div class="brief">${summary.join("<br>")}${button("Clear selection", "clear-selection", "close", "plain")}</div>`
+    ? `<div class="brief"><div>${summary.join("<br>")}</div>${button("Clear selection", "clear-selection", "close", "plain")}</div>`
     : "";
 }
 
@@ -199,13 +243,35 @@ function suggestInput(f, suggestion) {
   field.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
+function designQuestion(run, item) {
+  // Older studies may have only a puzzle or researcher focus, with no saved question.
+  const study = state.study;
+  const operations = Object.keys(agent("theorist").skills);
+  const candidates = [study.question, run.question, item.question, item.puzzle];
+  if (run.target === "theorist") candidates.push(run.focus);
+  candidates.push(
+    study.phenomenon,
+    item.open_question,
+    run.guidance?.unresolved,
+  );
+  return (
+    candidates.find(
+      (text) => text?.trim() && !operations.includes(text.trim()),
+    ) || ""
+  );
+}
+
 function useFinding(run, index) {
   const f = document.querySelector("#page form[data-form=runs]");
   const item = run.outputs[run.target].result.items[index];
   f.selection.session = run.id;
   f.selection.finding = index;
   f.selection.sources = [...new Set(item.evidence.map((c) => c.source_id))];
-  suggestInput(f, item[agent(run.target).heading]);
+  const suggestion =
+    state.step === "designer"
+      ? designQuestion(run, item)
+      : item[agent(run.target).heading];
+  suggestInput(f, suggestion);
   showSelection(f);
 }
 
@@ -219,7 +285,12 @@ function refine(prior) {
   for (const name of ["approach", "direction", "context"]) {
     if (f.elements[name] && prior[name]) f.elements[name].value = prior[name];
   }
-  if (f.elements.lens) f.elements.lens.value = prior.method?.lens || "";
+  if (f.elements.lens) {
+    f.elements.lens.value = prior.method?.lens || "";
+    f.elements.theory_mode.value =
+      prior.theory_mode || (prior.method?.lens ? "specified" : "open");
+    showTheoryInput(f);
+  }
   if (f.elements.approach) showOtherMethods(f.elements.approach);
   if (f.elements.interpretation)
     f.elements.interpretation.value = prior.review?.interpretation || "";
@@ -368,8 +439,11 @@ function applyPicker(mode, selected, runId, index) {
   } else {
     f.selection.sources = selected;
     if (state.step === "evidence" && drafts.get("evidence")?.entry) {
-      f.elements.namedItem("focus").value =
-        drafts.get("evidence").entry.elements.phenomenon.value;
+      const entry = drafts.get("evidence").entry;
+      for (const name of ["phenomenon", "question"]) {
+        if (f.elements[name])
+          f.elements[name].value = entry.elements[name]?.value || "";
+      }
       drafts.delete("evidence");
     }
   }
@@ -386,6 +460,11 @@ async function startResearch(f, data, fields) {
   data.finding = selection.finding;
   data.progression = fields.getAll("progression");
   data.previous_studies = selection.previous?.map((st) => st.id);
+  if (target === "theorist") {
+    if (data.theory_mode !== "specified") delete data.lens;
+    else if (!data.lens.trim())
+      throw Error("Enter at least one enabling theory.");
+  }
   if (target === "designer" && !data.interpretation.trim())
     throw Error("Enter a research question or objective.");
   if (data.approach === "Researcher-defined approach" && !data.focus.trim())
@@ -409,8 +488,8 @@ async function startResearch(f, data, fields) {
       agent: target,
       request_id: data.request_id,
       planning: true,
-      question: data.interpretation?.trim().slice(0, 2000),
-      phenomenon: target === "designer" ? "" : data.focus,
+      question: data.question || data.interpretation?.trim().slice(0, 2000),
+      phenomenon: target === "theorist" ? data.focus : data.phenomenon,
     });
     if (!f.isConnected) return;
     setSession(saved.session_id, saved.session_name);
