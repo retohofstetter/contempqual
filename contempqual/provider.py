@@ -13,7 +13,7 @@ class ModelError(Exception):
 class Model:
     def __init__(self):
         self.base = os.getenv("CQ_MODEL_URL", "https://api.openai.com/v1").rstrip("/")
-        self.name = os.getenv("CQ_MODEL", "gpt-6-astra")
+        self.name = os.getenv("CQ_MODEL", "gpt-6.2-sol")
         self.key = (
             os.getenv("OPENAI_API_KEY")
             if self.base == "https://api.openai.com/v1"
@@ -34,7 +34,7 @@ class Model:
         }
         if name in ("writer", "theorist"):
             limit = max(limit, 2400)
-        if self.name == "gpt-6-astra":
+        if self.name in ("gpt-6.2-sol", "gpt-6-astra"):
             # The completion limit includes both reasoning tokens and the JSON answer.
             payload.update(reasoning_effort="low", max_completion_tokens=limit + 3072)
         else:
