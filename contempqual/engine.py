@@ -1,9 +1,14 @@
 import json
 import logging
+import re
 import threading
+from collections import Counter
+from dataclasses import replace
 
 from .agents import (
     BY_ID,
+    APPROACHES,
+    PROGRESSIONS,
     METHODS,
     OPERATIONS,
     COMMON,
@@ -69,7 +74,7 @@ def commission(s, target, focus):
     return run
 
 
-def attach_analysis(study, run, session):
+def attach_analysis(study, run, session, finding=None):
     analysis = run_by_id(study, session)
     if analysis["status"] not in ("review", "complete") or analysis["target"] in (
         "curator",
@@ -84,6 +89,18 @@ def attach_analysis(study, run, session):
         method=analysis.get("method", study["method"]),
         handoffs={**analysis.get("handoffs", {}), **notes(analysis)},
     )
+    if finding is not None:
+        key = analysis["target"]
+        items = analysis["outputs"].get(key, {}).get("result", {}).get("items", [])
+        if type(finding) is not int or not 0 <= finding < len(items):
+            raise ValueError("Select a finding from the chosen result.")
+        item = items[finding]
+        cited = {ref["source_id"] for ref in item["evidence"]}
+        run.update(
+            finding=finding,
+            handoffs={key: {"items": [item]}},
+            sources=[src for src in analysis["sources"] if src["id"] in cited],
+        )
     if analysis.get("rounds"):
         concerns = {
             skill: check["reason"]
@@ -117,10 +134,14 @@ def configure_pilot(study, run, source_id, consent):
     run.update(sources=[profile], parent=None, us_simulation_consent=True)
 
 
-def configure_step(study, run, session, direction, lens, interpretation):
+def configure_step(study, run, session, direction, lens, interpretation, finding):
     agent = BY_ID[run["target"]]
+    if finding is not None and not session:
+        raise ValueError("Select the result containing this finding.")
     if session:
-        prior = attach_analysis(study, run, session)
+        prior = attach_analysis(study, run, session, finding)
+        if prior.get("explore"):
+            raise ValueError("A source plan cannot be used as a finding.")
         continuing = bool(agent.skills) and prior["target"] == agent.id
         if not continuing and not any(key in prior["outputs"] for key in agent.inputs):
             raise ValueError("Select a compatible input for this agent.")
@@ -148,6 +169,45 @@ def configure_step(study, run, session, direction, lens, interpretation):
         if not interpretation.strip():
             raise ValueError("Enter your reading of the evidence or an unresolved question.")
         run["review"] = {"interpretation": interpretation, "at": now(), "author": "Researcher"}
+        run["question"] = interpretation
+
+
+def configure_material(study, run, source_ids, approach, progression, explore):
+    target = run["target"]
+    if source_ids is not None:
+        if not isinstance(source_ids, list) or not all(isinstance(key, str) for key in source_ids):
+            raise ValueError("Choose sources from this study.")
+        selected = [s for s in study["sources"] if s["id"] in source_ids]
+        if len(selected) != len(source_ids):
+            raise ValueError("Choose distinct sources from this study.")
+        for result in run["handoffs"].values():
+            for item in result["items"]:
+                if any(ref["source_id"] not in source_ids for ref in item["evidence"]):
+                    raise ValueError("Include the sources cited by the imported result.")
+        run["sources"] = selected
+    if explore:
+        if target != "evidence" or not (run["focus"] or run["question"]):
+            raise ValueError("Describe a phenomenon or research interest first.")
+        run.update(explore=True, sources=[], handoffs={})
+    elif not run["sources"] and target != "designer":
+        if target != "theorist" or not (run["focus"] or run["handoffs"]):
+            raise ValueError("Add text about the phenomenon first.")
+    if target == "analysis":
+        if approach not in APPROACHES:
+            raise ValueError("Select an analytical approach.")
+        if approach == "Researcher-defined approach" and not run["focus"]:
+            raise ValueError("Describe your analytical approach.")
+        run["approach"] = approach
+        if approach == "Computational text analysis":
+            counts = Counter(
+                token for src in run["sources"]
+                for token in re.findall(r"[^\W\d_]+", src["text"].casefold())
+            )
+            run["word_counts"] = counts.most_common(20)
+    if target == "designer":
+        if not isinstance(progression, (tuple, list)) or any(p not in PROGRESSIONS for p in progression):
+            raise ValueError("Select a research progression.")
+        run["progression"] = list(progression)
 
 
 class Engine:
@@ -173,14 +233,28 @@ class Engine:
         lens=None,
         interpretation="",
         search=False,
+        approach="Exploratory analysis",
+        progression=(),
+        previous_studies=(),
+        source_ids=None,
+        finding=None,
+        explore=False,
+        context="",
+        request_id="",
     ):
         if target not in BY_ID:
             raise ValueError("Select one agent.")
         self.require_model()
         with self.store.edit(sid) as study:
+            if request_id:
+                for previous in study["runs"]:
+                    if previous.get("request_id") == request_id:
+                        return previous["id"]
             if any(r["status"] == "running" for r in study["runs"]):
                 raise Conflict("An agent is already running.")
             run = commission(study, target, focus)
+            if request_id:
+                run["request_id"] = request_id
             if target == "writer":
                 configure_writeup(study, run, session, sections)
             elif target == "twin":
@@ -188,11 +262,25 @@ class Engine:
             elif target == "curator":
                 run["needs_web_sources"] = search is True
             else:
-                if not study["sources"]:
-                    raise ValueError("Add text about the phenomenon first.")
-                configure_step(study, run, session, direction, lens, interpretation)
+                configure_step(study, run, session, direction, lens, interpretation, finding)
+                configure_material(study, run, source_ids, approach, progression, explore)
+                if target == "theorist" and context:
+                    run["context"] = context
+                if target == "designer" and previous_studies:
+                    if not isinstance(previous_studies, list) or len(previous_studies) > 24:
+                        raise ValueError("Select up to 24 previous studies.")
+                    run["previous_studies"] = []
+                    for key in previous_studies:
+                        if not isinstance(key, str):
+                            raise ValueError("Select a previous study.")
+                        previous = self.store.get(key)
+                        run["previous_studies"].append({
+                            "id": key, "title": previous["title"], "question": previous["question"],
+                            "materials": [src["title"] for src in previous["sources"]],
+                        })
             study["runs"].append(run)
-            event(study, "Researcher", "Selected " + BY_ID[target].name + ".")
+            detail = run.get("approach") or ", ".join(run.get("progression", []))
+            event(study, "Researcher", "Selected " + BY_ID[target].name + (f" ({detail})" if detail else "") + ".")
         background(self.work, sid, run["id"])
         return run["id"]
 
@@ -268,7 +356,7 @@ class Engine:
             "handoffs": r["handoffs"],
             "direction": r.get("direction"),
         }
-        if agent.id in ("evidence", "scout", "induction", "contrast"):
+        if agent.id in ("evidence", "scout", "analysis", "induction", "contrast", "designer"):
             # Keep the data-led steps independent of a lens selected for later use.
             data.pop("method")
         sections = r.get("sections", [])
@@ -284,7 +372,30 @@ class Engine:
             )
         if agent.id == "designer":
             data["reviewed_interpretation"] = r["review"]
+        for key in ("approach", "progression", "context", "previous_studies", "word_counts"):
+            if key in r:
+                data[key] = r[key]
+        if study.get("phenomenon"):
+            data["research_interest"] = study["phenomenon"]
+        if r.get("explore"):
+            agent = replace(
+                agent,
+                artifact="Potential sources",
+                instructions=BY_ID["curator"].instructions + " Use puzzle for the research interest and "
+                "observations for the proposed source plan.",
+                skills={
+                    "Source comparison": "Suggest complementary source types and explain their value.",
+                    "Assumption check": "Check feasibility, consent and the assumptions behind the plan.",
+                },
+            )
         assignment = COMMON + "\nYour assignment as " + agent.name + ": " + agent.instructions
+        if "approach" in r:
+            assignment += "\n" + APPROACHES[r["approach"]]
+        if not r["sources"]:
+            assignment += (
+                "\nNo original sources were supplied. Return empty evidence arrays. Treat researcher "
+                "input as a starting point only. Label plans and conjectures. Make no empirical claims."
+            )
         for name, instruction in agent.skills.items():
             assignment += f"\n{name}: {instruction}"
         if agent.skills:

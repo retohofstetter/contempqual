@@ -1,4 +1,7 @@
 const iconPaths = {
+  analysis: "<circle cx='10.5' cy='10.5' r='7.5'/><path d='m16 16 5 5'/>",
+  upload: "<path d='M5 3h9l5 5v13H5zM14 3v6h5M12 18v-7m-3 3 3-3 3 3'/>",
+  people: "<circle cx='9' cy='7' r='4'/><path d='M2 21v-2a6 6 0 0 1 6-6h2a6 6 0 0 1 6 6v2M16 4a4 4 0 0 1 0 7m2 3a6 6 0 0 1 4 6v1'/>",
   twin: "<circle cx='8' cy='8' r='4'/><path d='M2 20a6 6 0 0 1 12 0M16 4a4 4 0 0 1 0 8m0 2a6 6 0 0 1 6 6'/>",
   ggt: "<circle cx='12' cy='5' r='3'/><circle cx='5' cy='18' r='3'/><circle cx='19' cy='18' r='3'/><path d='M12 8v4H5v3m7-3h7v3'/>",
   writer: "<path d='M4 20h16M5 15l1-4 9-9 4 4-9 9-5 1zm8-11 4 4'/>",
